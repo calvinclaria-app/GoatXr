@@ -1,0 +1,591 @@
+package com.example.ui.navigation
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.ConnectionState
+import com.example.data.remote.GeoPolicyConfig
+import com.example.data.remote.GeoPolicyDecision
+import com.example.data.remote.PaymentCheckoutResult
+import com.example.i18n.LocalGoatStrings
+import com.example.ui.components.GeoAccessGateScreen
+import com.example.ui.components.GoatXrBackdrop
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.LocationsScreen
+import com.example.ui.screens.MarketplaceScreen
+import com.example.ui.screens.ProtocolsScreen
+import com.example.ui.screens.ProxyHubScreen
+import com.example.ui.screens.ProxyHubTab
+import com.example.ui.screens.SettingsRootScreen
+import com.example.ui.screens.SettingsSubRoute
+import com.example.ui.viewmodel.GoatXrViewModel
+import kotlinx.coroutines.launch
+
+enum class MainDestination(val icon: ImageVector) {
+    HOME(Icons.Rounded.Home),
+    LOCATIONS(Icons.Rounded.Public),
+    MARKETPLACE(Icons.Rounded.Storefront),
+    PROXY(Icons.Rounded.Hub),
+    PROTOCOLS(Icons.Rounded.Security),
+    SETTINGS(Icons.Rounded.Settings)
+}
+
+@Composable
+fun GoatXrApp(viewModel: GoatXrViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val strings = LocalGoatStrings.current
+
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
+    val geoDecision by viewModel.geoDecision.collectAsStateWithLifecycle()
+    val proxies by viewModel.allProxies.collectAsStateWithLifecycle()
+    val vpnProfiles by viewModel.vpnProfiles.collectAsStateWithLifecycle()
+    val mtprotos by viewModel.mtProtoProfiles.collectAsStateWithLifecycle()
+    val apiSources by viewModel.apiSources.collectAsStateWithLifecycle()
+    val webshareAccounts by viewModel.webshareAccounts.collectAsStateWithLifecycle()
+    val dnsConfigs by viewModel.dnsConfigs.collectAsStateWithLifecycle()
+    val appFilters by viewModel.appFilters.collectAsStateWithLifecycle()
+    val connectionHistory by viewModel.connectionHistory.collectAsStateWithLifecycle()
+    val importHistory by viewModel.importHistory.collectAsStateWithLifecycle()
+    val backupHistory by viewModel.backupHistory.collectAsStateWithLifecycle()
+    val importPreview by viewModel.importPreview.collectAsStateWithLifecycle()
+    val communityState by viewModel.communityState.collectAsStateWithLifecycle()
+    val communityFavorites by viewModel.communityFavoriteIds.collectAsStateWithLifecycle()
+    val testingIds by viewModel.testingIds.collectAsStateWithLifecycle()
+    val lastMonitorRunAt by viewModel.lastMonitorRunAt.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+
+    // Marketplace & Admin state
+    val publicListings by viewModel.publicListings.collectAsStateWithLifecycle()
+    val featuredSellers by viewModel.featuredSellers.collectAsStateWithLifecycle()
+    val sellerProfile by viewModel.sellerProfile.collectAsStateWithLifecycle()
+    val sellerListings by viewModel.sellerListings.collectAsStateWithLifecycle()
+    val buyerPurchases by viewModel.buyerPurchases.collectAsStateWithLifecycle()
+    val sellerPurchases by viewModel.sellerPurchases.collectAsStateWithLifecycle()
+    val sellerPayouts by viewModel.sellerPayouts.collectAsStateWithLifecycle()
+    val marketplaceFavorites by viewModel.marketplaceFavorites.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val adminListings by viewModel.adminListings.collectAsStateWithLifecycle()
+    val adminReports by viewModel.adminReports.collectAsStateWithLifecycle()
+    val auditEvents by viewModel.auditEvents.collectAsStateWithLifecycle()
+    val pendingCheckoutRedirect by viewModel.pendingCheckoutRedirect.collectAsStateWithLifecycle()
+
+    var currentTab by rememberSaveable { mutableStateOf(MainDestination.HOME) }
+    var proxyHubTab by rememberSaveable { mutableStateOf(ProxyHubTab.FREE_PROXY) }
+    var settingsSubRoute by rememberSaveable { mutableStateOf(SettingsSubRoute.HUB) }
+
+    var pendingConnectAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            pendingConnectAction?.invoke()
+        } else {
+            viewModel.showMessage("Android VPN permission was denied.")
+        }
+        pendingConnectAction = null
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    fun launchWithVpnPermission(action: () -> Unit) {
+        requestNotificationsIfNeeded()
+        val prepareIntent: Intent? = VpnService.prepare(context)
+        if (prepareIntent != null) {
+            pendingConnectAction = action
+            vpnPermissionLauncher.launch(prepareIntent)
+        } else {
+            action()
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val (envelope, count) = viewModel.buildEncryptedExportEnvelope()
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { os ->
+                        os.write(envelope.toByteArray(Charsets.UTF_8))
+                    }
+                }.onSuccess {
+                    viewModel.showMessage("Exported $count encrypted profiles (.gxbackup)")
+                }.onFailure { err ->
+                    viewModel.showMessage(err.localizedMessage ?: "Export failed")
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (text.isNullOrBlank()) {
+                    viewModel.showMessage("Selected backup file is empty or unreadable.")
+                } else {
+                    viewModel.restoreEncryptedBackup(text)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(statusBanner) {
+        val msg = statusBanner
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusBanner()
+        }
+    }
+
+    // Handle external Stripe/PayPal browser checkout redirect honestly
+    LaunchedEffect(pendingCheckoutRedirect) {
+        val checkout = pendingCheckoutRedirect
+        if (checkout is PaymentCheckoutResult.RedirectRequired && checkout.checkoutUrl.isNotBlank()) {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(checkout.checkoutUrl)))
+            }.onFailure {
+                viewModel.showMessage("Unable to open checkout URL in browser.")
+            }
+            viewModel.clearCheckoutRedirect()
+        }
+    }
+
+    if (pendingCheckoutRedirect is PaymentCheckoutResult.NotConfigured ||
+        pendingCheckoutRedirect is PaymentCheckoutResult.Failed
+    ) {
+        val msg = when (val c = pendingCheckoutRedirect) {
+            is PaymentCheckoutResult.NotConfigured -> c.reason
+            is PaymentCheckoutResult.Failed -> c.error
+            else -> ""
+        }
+        AlertDialog(
+            onDismissRequest = { viewModel.clearCheckoutRedirect() },
+            title = { Text(strings.payStripeTitle) },
+            text = { Text(msg) },
+            confirmButton = {
+                Button(onClick = { viewModel.clearCheckoutRedirect() }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
+
+    if (currentTab != MainDestination.HOME &&
+        !(currentTab == MainDestination.SETTINGS && settingsSubRoute != SettingsSubRoute.HUB)
+    ) {
+        BackHandler { currentTab = MainDestination.HOME }
+    }
+
+    val selectedProxy = remember(proxies, prefs.activeProfileId, prefs.activeProfileKind) {
+        if (prefs.activeProfileKind != "VPN") proxies.firstOrNull { it.id == prefs.activeProfileId } else null
+    }
+    val selectedVpn = remember(vpnProfiles, prefs.activeProfileId, prefs.activeProfileKind) {
+        if (prefs.activeProfileKind == "VPN") vpnProfiles.firstOrNull { it.id == prefs.activeProfileId } else null
+    }
+
+    fun destinationLabel(dest: MainDestination): String = when (dest) {
+        MainDestination.HOME -> strings.navHome
+        MainDestination.LOCATIONS -> strings.navLocations
+        MainDestination.MARKETPLACE -> strings.navMarketplace
+        MainDestination.PROXY -> strings.navProxy
+        MainDestination.PROTOCOLS -> strings.navProtocols
+        MainDestination.SETTINGS -> strings.navSettings
+    }
+
+    val currentPolicy = when (val g = geoDecision) {
+        is GeoPolicyDecision.Allowed -> g.policy
+        is GeoPolicyDecision.Blocked -> g.policy
+        is GeoPolicyDecision.VerificationError -> g.policy
+        GeoPolicyDecision.Checking -> GeoPolicyConfig()
+    }
+
+    GoatXrBackdrop {
+        // Hard Regional Access Enforcement Gate
+        if (geoDecision is GeoPolicyDecision.Blocked || geoDecision is GeoPolicyDecision.VerificationError) {
+            GeoAccessGateScreen(
+                decision = geoDecision,
+                currentLanguage = prefs.language,
+                isBusy = isBusy,
+                onRetry = { viewModel.refreshGeoPolicy() },
+                onSubmitAppeal = { note -> viewModel.submitGeoAppeal(note) },
+                onSelectLanguage = { viewModel.setLanguage(it) }
+            )
+            return@GoatXrBackdrop
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets.navigationBars,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                bottomBar = {
+                    if (!useRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                        ) {
+                            MainDestination.entries.forEach { dest ->
+                                val label = destinationLabel(dest)
+                                NavigationBarItem(
+                                    selected = currentTab == dest,
+                                    onClick = {
+                                        if (dest == MainDestination.SETTINGS) settingsSubRoute = SettingsSubRoute.HUB
+                                        currentTab = dest
+                                    },
+                                    icon = { Icon(dest.icon, contentDescription = label) },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("nav_tab_${dest.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                        ) {
+                            MainDestination.entries.forEach { dest ->
+                                val label = destinationLabel(dest)
+                                NavigationRailItem(
+                                    selected = currentTab == dest,
+                                    onClick = {
+                                        if (dest == MainDestination.SETTINGS) settingsSubRoute = SettingsSubRoute.HUB
+                                        currentTab = dest
+                                    },
+                                    icon = { Icon(dest.icon, contentDescription = label) },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("rail_tab_${dest.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        when (currentTab) {
+                            MainDestination.HOME -> DashboardScreen(
+                                telemetry = telemetry,
+                                prefs = prefs,
+                                currentUser = currentUser,
+                                geoDecision = geoDecision,
+                                selectedProxy = selectedProxy,
+                                selectedVpn = selectedVpn,
+                                recentHistory = connectionHistory,
+                                onToggleConnect = {
+                                    when (telemetry.state) {
+                                        ConnectionState.CONNECTED,
+                                        ConnectionState.CONNECTING,
+                                        ConnectionState.RECONNECTING -> viewModel.disconnect(context)
+                                        else -> launchWithVpnPermission { viewModel.connectSelected(context) }
+                                    }
+                                },
+                                onOpenLocations = { currentTab = MainDestination.LOCATIONS },
+                                onOpenMarketplace = { currentTab = MainDestination.MARKETPLACE },
+                                onOpenProxyHub = { currentTab = MainDestination.PROXY },
+                                onOpenProtocols = { currentTab = MainDestination.PROTOCOLS },
+                                onOpenSettings = {
+                                    settingsSubRoute = SettingsSubRoute.HUB
+                                    currentTab = MainDestination.SETTINGS
+                                },
+                                onOpenAccount = {
+                                    settingsSubRoute = SettingsSubRoute.ACCOUNT
+                                    currentTab = MainDestination.SETTINGS
+                                },
+                                onOpenVip = {
+                                    settingsSubRoute = SettingsSubRoute.VIP
+                                    currentTab = MainDestination.SETTINGS
+                                },
+                                onChangeCityBgMode = { viewModel.setCityBackgroundMode(it) }
+                            )
+
+                            MainDestination.LOCATIONS -> LocationsScreen(
+                                proxies = proxies,
+                                vpns = vpnProfiles,
+                                activeProfileId = prefs.activeProfileId,
+                                testingIds = testingIds,
+                                language = prefs.language,
+                                autoMonitorEnabled = prefs.autoMonitorEnabled,
+                                monitorIntervalSeconds = prefs.monitorIntervalSeconds,
+                                lastMonitorRunAt = lastMonitorRunAt,
+                                onSetAutoMonitor = viewModel::setAutoMonitorEnabled,
+                                onSetMonitorInterval = viewModel::setMonitorIntervalSeconds,
+                                onManualMonitorRefresh = { viewModel.triggerLiveMonitorSweep(forceAll = true) },
+                                onSelectAndConnectProxy = { proxy ->
+                                    launchWithVpnPermission {
+                                        viewModel.connectProfileDirectly(context, proxy.id, "PROXY")
+                                    }
+                                    currentTab = MainDestination.HOME
+                                },
+                                onTestProxy = { viewModel.testProxy(it) },
+                                onToggleFavoriteProxy = { viewModel.toggleProxyFavorite(it) },
+                                onSelectVpn = { vpn ->
+                                    viewModel.selectProfile(vpn.id, "VPN")
+                                    viewModel.showMessage("${vpn.name} selected. Open Protocols -> VPN Engines for engine capabilities.")
+                                    currentTab = MainDestination.HOME
+                                },
+                                onTestVpn = { viewModel.testVpnEndpoint(it) },
+                                onToggleFavoriteVpn = { viewModel.toggleVpnFavorite(it) },
+                                onNavigateToProxyHub = {
+                                    proxyHubTab = ProxyHubTab.FREE_PROXY
+                                    currentTab = MainDestination.PROXY
+                                }
+                            )
+
+                            MainDestination.MARKETPLACE -> MarketplaceScreen(
+                                language = prefs.language,
+                                currentUser = currentUser,
+                                isAdmin = isAdmin,
+                                publicListings = publicListings,
+                                featuredSellers = featuredSellers,
+                                sellerProfile = sellerProfile,
+                                sellerListings = sellerListings,
+                                buyerPurchases = buyerPurchases,
+                                sellerPurchases = sellerPurchases,
+                                sellerPayouts = sellerPayouts,
+                                favoriteIds = marketplaceFavorites,
+                                adminListings = adminListings,
+                                adminReports = adminReports,
+                                auditEvents = auditEvents,
+                                geoPolicy = currentPolicy,
+                                isPaymentBackendConfigured = viewModel.isPaymentBackendConfigured,
+                                isBusy = isBusy,
+                                onSignInGoogle = { viewModel.signInWithGoogle(context) },
+                                onSaveListing = viewModel::saveMarketplaceListing,
+                                onToggleListingActive = viewModel::toggleListingActive,
+                                onDeleteListing = viewModel::deleteMarketplaceListing,
+                                onToggleFavorite = viewModel::toggleMarketplaceFavorite,
+                                onPurchaseListing = viewModel::purchaseMarketplaceListing,
+                                onDeliverPurchase = viewModel::deliverPurchasedProfile,
+                                onRequestRefundOrDispute = viewModel::requestRefundOrDispute,
+                                onSubmitReview = viewModel::submitMarketplaceReview,
+                                onReportListing = viewModel::reportMarketplaceListing,
+                                onRequestStripeOnboarding = viewModel::requestStripeOnboarding,
+                                onAdminSaveGeoPolicy = viewModel::adminSaveGeoPolicy,
+                                onAdminModerateListing = viewModel::adminModerateListing,
+                                onAdminResolveReport = viewModel::adminResolveReport
+                            )
+
+                            MainDestination.PROXY -> ProxyHubScreen(
+                                initialTab = proxyHubTab,
+                                proxies = proxies,
+                                mtprotos = mtprotos,
+                                apiSources = apiSources,
+                                webshareAccounts = webshareAccounts,
+                                importPreview = importPreview,
+                                importHistory = importHistory,
+                                communityState = communityState,
+                                communityFavoriteIds = communityFavorites,
+                                currentUser = currentUser,
+                                testingIds = testingIds,
+                                isBusy = isBusy,
+                                onConnectProxy = { proxy ->
+                                    launchWithVpnPermission {
+                                        viewModel.connectProfileDirectly(context, proxy.id, "PROXY")
+                                    }
+                                    currentTab = MainDestination.HOME
+                                },
+                                onTestProxy = { viewModel.testProxy(it) },
+                                onToggleFavoriteProxy = { viewModel.toggleProxyFavorite(it) },
+                                onDuplicateProxy = { viewModel.duplicateProxy(it) },
+                                onDeleteProxy = { viewModel.deleteProxy(it) },
+                                onSaveManualProxy = viewModel::saveManualProxy,
+                                onRefreshApiSource = viewModel::refreshApiSource,
+                                onSaveApiSource = viewModel::saveApiSource,
+                                onSaveMTProto = viewModel::saveMTProto,
+                                onDeleteMTProto = viewModel::deleteMTProto,
+                                onToggleMTProtoFavorite = viewModel::toggleMTProtoFavorite,
+                                onTestMTProto = viewModel::testMTProto,
+                                onSaveWebshare = viewModel::addOrUpdateWebshareAccount,
+                                onSyncWebshare = viewModel::syncWebshareAccount,
+                                onDeleteWebshare = viewModel::deleteWebshareAccount,
+                                onParseRawImport = viewModel::parseRawImportText,
+                                onFetchImportUrl = viewModel::fetchAndPreviewImportUrl,
+                                onToggleImportCandidate = viewModel::toggleImportCandidate,
+                                onSelectAllValidImport = viewModel::selectAllValidImportCandidates,
+                                onRemoveDuplicatesImport = viewModel::removeDuplicateCandidatesFromPreview,
+                                onCommitImport = viewModel::commitApprovedImports,
+                                onClearImportPreview = viewModel::clearImportPreview,
+                                onSignInGoogle = { viewModel.signInWithGoogle(context) },
+                                onSubmitCommunity = viewModel::submitCommunityServer,
+                                onImportCommunity = viewModel::importCommunityToLocal,
+                                onTestCommunity = viewModel::testCommunityServer,
+                                onRateCommunity = viewModel::rateCommunityServer,
+                                onReportCommunity = viewModel::reportCommunityServer,
+                                onToggleCommunityFavorite = viewModel::toggleCommunityFavorite,
+                                onShowMessage = viewModel::showMessage
+                            )
+
+                            MainDestination.PROTOCOLS -> ProtocolsScreen(
+                                vpnProfiles = vpnProfiles,
+                                testingIds = testingIds,
+                                onSaveVpnProfile = viewModel::saveVpnProfile,
+                                onDeleteVpnProfile = viewModel::deleteVpnProfile,
+                                onToggleVpnFavorite = viewModel::toggleVpnFavorite,
+                                onTestVpnEndpoint = viewModel::testVpnEndpoint,
+                                onTryConnectVpn = { vpn ->
+                                    launchWithVpnPermission {
+                                        viewModel.connectProfileDirectly(context, vpn.id, "VPN")
+                                    }
+                                    currentTab = MainDestination.HOME
+                                },
+                                onNavigateToManualProxies = {
+                                    proxyHubTab = ProxyHubTab.MANUAL
+                                    currentTab = MainDestination.PROXY
+                                }
+                            )
+
+                            MainDestination.SETTINGS -> SettingsRootScreen(
+                                subRoute = settingsSubRoute,
+                                onNavigateSubRoute = { settingsSubRoute = it },
+                                onOpenWebshareHub = {
+                                    proxyHubTab = ProxyHubTab.WEBSHARE
+                                    currentTab = MainDestination.PROXY
+                                },
+                                onOpenAdminPanel = {
+                                    currentTab = MainDestination.MARKETPLACE
+                                },
+                                isAdmin = isAdmin,
+                                currentUser = currentUser,
+                                prefs = prefs,
+                                telemetry = telemetry,
+                                dnsConfigs = dnsConfigs,
+                                appFilters = appFilters,
+                                apiSources = apiSources,
+                                webshareAccounts = webshareAccounts,
+                                backupHistory = backupHistory,
+                                connectionHistory = connectionHistory,
+                                isBusy = isBusy,
+                                onSelectLanguage = viewModel::setLanguage,
+                                onSignInGoogle = { viewModel.signInWithGoogle(context) },
+                                onMigrateGuest = viewModel::migrateGuestProfiles,
+                                onSignOut = { viewModel.signOut(context) },
+                                onDeleteAccount = { viewModel.deleteAccount(context) },
+                                onSelectDns = viewModel::selectDnsConfig,
+                                onSaveCustomDns = viewModel::saveCustomDns,
+                                onDeleteCustomDns = viewModel::deleteCustomDns,
+                                onValidateDns = viewModel::validateDns,
+                                onSetDnsLeakProtection = viewModel::setDnsLeakProtection,
+                                onRefreshInstalledApps = viewModel::refreshInstalledApps,
+                                onToggleAppFilter = viewModel::toggleAppFilter,
+                                onSetAppRoutingMode = viewModel::setAppRoutingMode,
+                                onRefreshApiSource = viewModel::refreshApiSource,
+                                onSaveApiSource = viewModel::saveApiSource,
+                                onDeleteApiSource = viewModel::deleteApiSource,
+                                onExportEncryptedFile = {
+                                    exportBackupLauncher.launch("goatxr-backup-${System.currentTimeMillis()}.gxbackup")
+                                },
+                                onImportEncryptedFile = {
+                                    importBackupLauncher.launch(arrayOf("*/*"))
+                                },
+                                onUploadCloudBackup = viewModel::uploadCloudBackup,
+                                onRestoreCloudBackup = viewModel::restoreCloudBackup,
+                                onSetAutoBackup = viewModel::setAutoBackupEnabled,
+                                onUpdateTheme = viewModel::updateThemeConfig,
+                                onSwitchLauncherIcon = viewModel::switchLauncherIcon,
+                                onClearHistory = viewModel::clearConnectionHistory,
+                                onClearFreeProxyCache = viewModel::clearFreeProxyCache
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

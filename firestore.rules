@@ -1,0 +1,334 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN';
+    }
+
+    function isValidUserAccount(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.syncEnabled is bool &&
+             data.vipStatus in ['FREE', 'VIP'] &&
+             (!('role' in data) || data.role in ['USER', 'ADMIN']) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSyncedProfile(data, ownerId) {
+      return data.userId is string && data.userId == ownerId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.protocol is string && data.protocol.size() >= 2 && data.protocol.size() <= 30 &&
+             data.host is string && data.host.size() >= 1 && data.host.size() <= 253 &&
+             data.port is int && data.port >= 1 && data.port <= 65535 &&
+             (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
+             (!('countryName' in data) || (data.countryName is string && data.countryName.size() <= 80)) &&
+             (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+             data.favorite is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEncryptedBackup(data, ownerId) {
+      return data.userId is string && data.userId == ownerId &&
+             data.encryptedPayload is string && data.encryptedPayload.size() >= 16 && data.encryptedPayload.size() <= 250000 &&
+             data.profileCount is int && data.profileCount >= 0 && data.profileCount <= 5000 &&
+             data.checksum is string && data.checksum.size() >= 8 && data.checksum.size() <= 128 &&
+             data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCommunityProfile(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.protocol in ['WIREGUARD', 'OPENVPN', 'SHADOWSOCKS', 'V2RAY', 'SOCKS5', 'SOCKS4', 'HTTP', 'HTTPS', 'MTPROTO'] &&
+             data.host is string && data.host.size() >= 1 && data.host.size() <= 253 &&
+             data.port is int && data.port >= 1 && data.port <= 65535 &&
+             data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 8 &&
+             data.countryName is string && data.countryName.size() >= 2 && data.countryName.size() <= 80 &&
+             data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+             data.description is string && data.description.size() <= 400 &&
+             data.sourceInfo is string && data.sourceInfo.size() >= 1 && data.sourceInfo.size() <= 120 &&
+             (!('providerInfo' in data) || (data.providerInfo is string && data.providerInfo.size() <= 120)) &&
+             data.moderationStatus in ['APPROVED', 'PENDING_REVIEW', 'REMOVED'] &&
+             data.lastTestStatus is string && data.lastTestStatus.size() >= 1 && data.lastTestStatus.size() <= 40 &&
+             data.ratingSum is int && data.ratingSum >= 0 && data.ratingSum <= 1000000 &&
+             data.ratingCount is int && data.ratingCount >= 0 && data.ratingCount <= 1000000 &&
+             data.reportCount is int && data.reportCount >= 0 && data.reportCount <= 100000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMarketplaceListing(data) {
+      return data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
+             data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80 &&
+             data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() >= 3 && data.description.size() <= 1000 &&
+             data.category in ['WIREGUARD', 'OPENVPN', 'SHADOWSOCKS', 'V2RAY', 'SOCKS', 'HTTP_PROXY', 'MTPROTO', 'OTHER'] &&
+             data.protocol is string && data.protocol.size() >= 2 && data.protocol.size() <= 40 &&
+             data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 8 &&
+             data.countryName is string && data.countryName.size() >= 2 && data.countryName.size() <= 80 &&
+             data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+             data.priceCents is int && data.priceCents >= 0 && data.priceCents <= 10000000 &&
+             data.currency is string && data.currency.size() == 3 &&
+             data.isFree is bool &&
+             data.active is bool &&
+             data.moderationStatus in ['APPROVED', 'PENDING_REVIEW', 'REMOVED'] &&
+             data.endpointHash is string && data.endpointHash.size() >= 16 && data.endpointHash.size() <= 128 &&
+             data.verifiedEndpoint is bool &&
+             data.ownershipAttested == true &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 1. User Account Root & Subcollections (role cannot be escalated by client)
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && (request.auth.uid == userId || isAdmin()) && isValidId(userId);
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       (!('role' in incoming()) || incoming().role == 'USER') &&
+                       isValidUserAccount(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (!('role' in incoming()) || incoming().role == existing().role) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'syncEnabled', 'vipStatus', 'preferredLanguage', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /profiles/{profileId} {
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow get: if isSignedIn() && isValidId(profileId) && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(profileId) && request.auth.uid == userId && isValidSyncedProfile(incoming(), userId);
+        allow update: if isSignedIn() && isValidId(profileId) && request.auth.uid == userId &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt &&
+                         isValidSyncedProfile(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'protocol', 'host', 'port', 'countryCode', 'countryName', 'city', 'favorite', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(profileId) && request.auth.uid == userId;
+      }
+
+      match /backups/{backupId} {
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow get: if isSignedIn() && isValidId(backupId) && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(backupId) && request.auth.uid == userId && isValidEncryptedBackup(incoming(), userId);
+        allow update: if isSignedIn() && isValidId(backupId) && request.auth.uid == userId &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt &&
+                         isValidEncryptedBackup(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['encryptedPayload', 'profileCount', 'checksum', 'appVersion', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(backupId) && request.auth.uid == userId;
+      }
+    }
+
+    // 2. GoatXr Community Server Library
+    match /community_profiles/{profileId} {
+      allow get: if isSignedIn() && isValidId(profileId) && (existing().moderationStatus == 'APPROVED' || existing().authorId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.moderationStatus == 'APPROVED' || resource.data.authorId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(profileId) && incoming().authorId == request.auth.uid && incoming().moderationStatus == 'APPROVED' &&
+                       incoming().ratingSum == 0 && incoming().ratingCount == 0 && incoming().reportCount == 0 && isValidCommunityProfile(incoming());
+      allow update: if isSignedIn() && isValidId(profileId) && existing().moderationStatus != 'REMOVED' &&
+                       incoming().authorId == existing().authorId && incoming().createdAt == existing().createdAt && isValidCommunityProfile(incoming()) && (
+                         (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'countryCode', 'countryName', 'city', 'providerInfo', 'updatedAt'])) ||
+                         (incoming().ratingCount == existing().ratingCount + 1 && incoming().ratingSum >= existing().ratingSum + 1 && incoming().ratingSum <= existing().ratingSum + 5 && incoming().diff(existing()).affectedKeys().hasOnly(['ratingSum', 'ratingCount', 'updatedAt'])) ||
+                         (incoming().reportCount == existing().reportCount + 1 && incoming().diff(existing()).affectedKeys().hasOnly(['reportCount', 'moderationStatus', 'updatedAt'])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['lastTestStatus', 'updatedAt'])) ||
+                         isAdmin()
+                       );
+      allow delete: if isSignedIn() && isValidId(profileId) && (existing().authorId == request.auth.uid || isAdmin());
+    }
+
+    match /community_reports/{reportId} {
+      allow get, list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(reportId) && incoming().reporterId == request.auth.uid && incoming().status == 'OPEN';
+      allow update: if isAdmin();
+      allow delete: if isSignedIn() && isValidId(reportId) && (existing().reporterId == request.auth.uid || isAdmin());
+    }
+
+    match /community_favorites/{favId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(favId) && incoming().userId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(favId) && existing().userId == request.auth.uid;
+    }
+
+    // 3. GoatXr Marketplace Public Listings (No secrets! Guests may browse APPROVED & active catalog)
+    match /marketplace_listings/{listingId} {
+      allow get: if isValidId(listingId) && (
+        (existing().moderationStatus == 'APPROVED' && existing().active == true) ||
+        (isSignedIn() && (existing().sellerId == request.auth.uid || isAdmin()))
+      );
+      allow list: if (resource.data.moderationStatus == 'APPROVED' && resource.data.active == true) ||
+        (isSignedIn() && (resource.data.sellerId == request.auth.uid || isAdmin()));
+      allow create: if isSignedIn() && isValidId(listingId) &&
+                       incoming().sellerId == request.auth.uid &&
+                       incoming().moderationStatus == 'APPROVED' &&
+                       incoming().salesCount == 0 && incoming().favoriteCount == 0 && incoming().reportCount == 0 &&
+                       ((incoming().isFree == true && incoming().priceCents == 0) || (incoming().isFree == false && incoming().priceCents >= 50)) &&
+                       isValidMarketplaceListing(incoming());
+      allow update: if isSignedIn() && isValidId(listingId) &&
+                       incoming().sellerId == existing().sellerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (existing().sellerId == request.auth.uid &&
+                          incoming().salesCount == existing().salesCount &&
+                          incoming().moderationStatus == existing().moderationStatus &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'protocol', 'countryCode', 'countryName', 'city', 'priceCents', 'currency', 'isFree', 'active', 'verifiedEndpoint', 'latencyMs', 'lastTestedAtMs', 'updatedAt'])) ||
+                         (incoming().reportCount == existing().reportCount + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['reportCount', 'moderationStatus', 'updatedAt'])) ||
+                         isAdmin()
+                       );
+      allow delete: if isSignedIn() && isValidId(listingId) && (existing().sellerId == request.auth.uid || isAdmin());
+    }
+
+    // 4. Strictly Gated Encrypted Secrets (Seller OR Verified Paid & Delivered Buyer ONLY)
+    match /encrypted_listing_secrets/{listingId} {
+      allow get: if isSignedIn() && isValidId(listingId) && (
+        existing().sellerId == request.auth.uid ||
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/marketplace_purchases/$(request.auth.uid + '_' + listingId)) &&
+         get(/databases/$(database)/documents/marketplace_purchases/$(request.auth.uid + '_' + listingId)).data.buyerId == request.auth.uid &&
+         get(/databases/$(database)/documents/marketplace_purchases/$(request.auth.uid + '_' + listingId)).data.paymentStatus == 'PAID' &&
+         get(/databases/$(database)/documents/marketplace_purchases/$(request.auth.uid + '_' + listingId)).data.deliveryStatus == 'DELIVERED')
+      );
+      allow list: if isSignedIn() && (resource.data.sellerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(listingId) &&
+                       incoming().sellerId == request.auth.uid &&
+                       incoming().listingId == listingId &&
+                       incoming().encryptedConfigPayload is string &&
+                       incoming().encryptedConfigPayload.size() >= 12 &&
+                       incoming().encryptedConfigPayload.size() <= 100000;
+      allow update: if isSignedIn() && isValidId(listingId) &&
+                       existing().sellerId == request.auth.uid &&
+                       incoming().sellerId == existing().sellerId &&
+                       incoming().listingId == existing().listingId;
+      allow delete: if isSignedIn() && isValidId(listingId) && (existing().sellerId == request.auth.uid || isAdmin());
+    }
+
+    // 5. Seller Profiles (Earnings & payouts cannot be forged by client)
+    match /seller_profiles/{sellerId} {
+      allow get, list: if true; // Public non-sensitive seller reputation display
+      allow create: if isSignedIn() && isValidId(sellerId) && request.auth.uid == sellerId &&
+                       incoming().sellerId == request.auth.uid &&
+                       incoming().completedSales == 0 && incoming().totalRevenueCents == 0 &&
+                       incoming().pendingBalanceCents == 0 && incoming().availableBalanceCents == 0 &&
+                       incoming().verifiedSeller == false;
+      allow update: if isSignedIn() && isValidId(sellerId) && (
+                       (request.auth.uid == sellerId &&
+                        incoming().completedSales == existing().completedSales &&
+                        incoming().totalRevenueCents == existing().totalRevenueCents &&
+                        incoming().pendingBalanceCents == existing().pendingBalanceCents &&
+                        incoming().availableBalanceCents == existing().availableBalanceCents &&
+                        incoming().verifiedSeller == existing().verifiedSeller &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'updatedAt'])) ||
+                       isAdmin()
+                     );
+      allow delete: if isAdmin();
+    }
+
+    // 6. Marketplace Purchases (Paid orders require server webhook to transition to PAID/DELIVERED)
+    match /marketplace_purchases/{purchaseId} {
+      allow get, list: if isSignedIn() && (resource.data.buyerId == request.auth.uid || resource.data.sellerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(purchaseId) &&
+                       purchaseId == (request.auth.uid + '_' + incoming().listingId) &&
+                       incoming().buyerId == request.auth.uid &&
+                       exists(/databases/$(database)/documents/marketplace_listings/$(incoming().listingId)) && (
+                         // Free ($0) profile claim only
+                         (incoming().amountCents == 0 &&
+                          incoming().paymentProvider == 'FREE' &&
+                          incoming().paymentStatus == 'PAID' &&
+                          incoming().deliveryStatus == 'DELIVERED' &&
+                          get(/databases/$(database)/documents/marketplace_listings/$(incoming().listingId)).data.isFree == true &&
+                          get(/databases/$(database)/documents/marketplace_listings/$(incoming().listingId)).data.priceCents == 0 &&
+                          get(/databases/$(database)/documents/marketplace_listings/$(incoming().listingId)).data.active == true) ||
+                         // Paid checkout initiation starts strictly PENDING + LOCKED
+                         (incoming().amountCents > 0 &&
+                          incoming().paymentProvider in ['STRIPE', 'PAYPAL'] &&
+                          incoming().paymentStatus == 'PENDING' &&
+                          incoming().deliveryStatus == 'LOCKED')
+                       );
+      allow update: if isSignedIn() && isValidId(purchaseId) && (
+                       (existing().buyerId == request.auth.uid &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['reviewed', 'refundReason', 'paymentStatus', 'updatedAt']) &&
+                        (incoming().paymentStatus == existing().paymentStatus || (existing().paymentStatus == 'PENDING' && incoming().paymentStatus == 'CANCELED') || (existing().paymentStatus == 'PAID' && incoming().paymentStatus == 'DISPUTED'))) ||
+                       isAdmin()
+                     );
+      allow delete: if isAdmin();
+    }
+
+    match /payment_transactions/{txId} {
+      allow get, list: if isSignedIn() && (resource.data.buyerId == request.auth.uid || resource.data.sellerId == request.auth.uid || isAdmin());
+      allow write: if false; // Backend Admin SDK only
+    }
+
+    match /seller_payouts/{payoutId} {
+      allow get, list: if isSignedIn() && (resource.data.sellerId == request.auth.uid || isAdmin());
+      allow write: if false; // Backend Admin SDK only
+    }
+
+    match /seller_reviews/{reviewId} {
+      allow get, list: if true;
+      allow create: if isSignedIn() && isValidId(reviewId) &&
+                       incoming().buyerId == request.auth.uid &&
+                       incoming().stars >= 1 && incoming().stars <= 5 &&
+                       exists(/databases/$(database)/documents/marketplace_purchases/$(incoming().purchaseId)) &&
+                       get(/databases/$(database)/documents/marketplace_purchases/$(incoming().purchaseId)).data.buyerId == request.auth.uid &&
+                       get(/databases/$(database)/documents/marketplace_purchases/$(incoming().purchaseId)).data.paymentStatus == 'PAID';
+      allow update, delete: if isAdmin();
+    }
+
+    match /marketplace_reports/{reportId} {
+      allow get, list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(reportId) && incoming().reporterId == request.auth.uid && incoming().status == 'OPEN';
+      allow update, delete: if isAdmin();
+    }
+
+    match /marketplace_favorites/{favId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(favId) && incoming().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(favId) && existing().userId == request.auth.uid;
+    }
+
+    // 7. Backend-Managed Geo Access Policy & Appeals & Audit Trail
+    match /geo_access_policy/{policyId} {
+      allow get: if true; // Needed pre-sign-in for regional enforcement check
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /geo_appeals/{appealId} {
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(appealId) && incoming().userId == request.auth.uid && incoming().status == 'OPEN';
+      allow update, delete: if isAdmin();
+    }
+
+    match /audit_events/{eventId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(eventId) && incoming().actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

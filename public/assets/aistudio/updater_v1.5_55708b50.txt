@@ -1,0 +1,382 @@
+GoatXr — Live Server Monitor & Modern Profile Editor Update
+
+Mevcut GoatXr projesine aşağıdaki güncellemeleri entegre et. Mevcut VPN motorlarını, API bağlantılarını, kullanıcı verilerini ve çalışan özellikleri bozma. Bu bir mevcut proje güncellemesidir; uygulamayı sıfırdan oluşturma.
+
+1. LIVE CONNECTION TEST — CANLI SUNUCU TESTİ
+
+Mevcut API üzerinden çekilen VPN ve Proxy sunucularına otomatik bağlantı testi sistemi ekle.
+
+Manuel test butonuna bağımlı kalmadan sunucuların erişilebilirliği düzenli olarak kontrol edilsin.
+
+Her sunucu için:
+
+Gerçek bağlantı gecikmesi (ms).
+
+Erişilebilir / erişilemiyor durumu.
+
+Son test zamanı.
+
+IP adresi.
+
+Port.
+
+Protokol.
+
+Ülke ve bayrak.
+
+Bağlantı testi devam ediyor durumu.
+
+Canlı test mekanizması
+
+Backend üzerinden TCP bağlantı testi veya uygun HTTP health-check kullan.
+
+ICMP ping destekleniyorsa gerçek ping kullan.
+
+Tarayıcı ortamında ICMP ping mümkün değilse sahte ping üretme; TCP veya HTTP bağlantı gecikmesini ölç.
+
+Her sunucuya gereksiz sıklıkta istek gönderme.
+
+Varsayılan test aralığı 30-60 saniye arasında yapılandırılabilsin.
+
+Kullanıcı manuel yenileme yapabilsin.
+
+Timeout ve başarısız bağlantılar doğru raporlansın.
+
+Test edilemeyen sunuculara otomatik olarak 0 ms yazma.
+
+Aynı sunucu için eş zamanlı testleri sınırlandır.
+
+API sağlayıcısının kullanım koşullarına ve rate limit sınırlarına uy.
+
+Durum etiketleri
+
+🟢 ONLINE — erişilebilir.
+
+🟡 TESTING — test ediliyor.
+
+🔴 OFFLINE — erişilemiyor.
+
+⚪ UNKNOWN — henüz test edilmedi.
+
+🟠 HIGH LATENCY — yüksek gecikme.
+
+Gecikme değerleri:
+
+0–100 ms: Excellent
+
+101–200 ms: Good
+
+201–400 ms: Moderate
+
+400 ms üzeri: High Latency
+
+Bu değerler yalnızca ölçülmüş sonuçlara uygulansın.
+
+2. SERVER LOCATIONS — KOMPAKT SUNUCU KARTLARI
+
+Mevcut büyük ve gereğinden fazla yer kaplayan VPN sunucu kartlarını değiştir.
+
+Yeni tasarım küçük, modern, yatay ve bilgi odaklı olsun.
+
+Her sunucu tek satırlık kompakt bir kart şeklinde gösterilsin.
+
+Kart düzeni
+
+Sol taraf:
+
+Ülke bayrağı.
+
+Ülke adı veya kısa ülke kodu.
+
+Orta bölüm:
+
+IP adresi.
+
+Port numarası.
+
+Protokol etiketi.
+
+Sağ taraf:
+
+Canlı bağlantı durumu.
+
+Ping değeri.
+
+Bağlantı durumu noktası.
+
+Örnek:
+
+🇳🇱 NL 185.xxx.xxx.xxx : 1080 SOCKS5
+
+🟢 ONLINE 42 ms
+
+Tasarım
+
+Kart yüksekliği yaklaşık 65–80 dp.
+
+Yuvarlatılmış köşeler.
+
+İnce kenarlık.
+
+Hafif koyu arka plan.
+
+Kompakt padding.
+
+İyi okunabilir metin.
+
+Gereksiz büyük ikonlar kullanma.
+
+Mobil ekranda yatay taşma olmasın.
+
+Uzun IP adresleri kontrollü biçimde gösterilsin.
+
+Kart seçildiğinde detay görünümü açılabilsin.
+
+Kartların tamamında aynı düzen korunsun.
+
+Filtreleme ve sıralama
+
+En düşük ping.
+
+En yüksek ping.
+
+Online sunucular.
+
+Offline sunucular.
+
+Ülkeye göre.
+
+Protokole göre.
+
+Favoriler.
+
+Son eklenenler.
+
+Varsayılan sıralama: Önce ONLINE, ardından düşük ping değerine göre.
+
+3. NETWORK STATUS — ŞEBEKE VE BAĞLANTI DURUMU
+
+Sunucu kartlarında gerçek şebeke ve bağlantı durumunu göster.
+
+Örnek:
+
+ONLINE
+
+TCP REACHABLE
+
+UDP TESTED
+
+CONNECTION FAILED
+
+TIMEOUT
+
+UNKNOWN
+
+UDP testi için gerçek bir UDP test mekanizması bulunmuyorsa UDP TESTED yazma.
+
+Şebeke durumunu sunucu erişilebilirliğinden ayrı tut.
+
+Örneğin sunucu TCP üzerinden erişilebilir olsa bile VPN tünelinin başarıyla kurulduğu anlamına gelmez.
+
+Gerçek VPN bağlantısı ayrıca VPN motoru üzerinden doğrulansın.
+
+4. V2RAY CONFIGURATION EDITOR — MODERN PROFİL EKLEME
+
+Mevcut V2Ray profil ekleme ekranını tamamen yeniden düzenle.
+
+Şu an uzun V2Ray JSON metni ekleme alanında aşağıya doğru taşarak kötü bir görünüm oluşturuyor.
+
+Yeni profil düzenleyicisi modern, geniş ve kullanışlı olsun.
+
+Yeni tasarım
+
+Geniş metin editörü.
+
+Çok satırlı giriş alanı.
+
+Otomatik yükseklik ayarı.
+
+Maksimum yükseklik sınırı.
+
+Alan içinde dikey kaydırma.
+
+Monospace yazı tipi.
+
+Syntax highlighting mümkünse etkinleştirilsin.
+
+JSON biçimlendirme.
+
+Girinti ve satır düzeni.
+
+Açık ve koyu tema uyumu.
+
+Editör ekranı telefonun tamamını gereksiz yere kaplamasın.
+
+Üst araç çubuğu
+
+Paste
+
+Import File
+
+Format JSON
+
+Validate
+
+Clear
+
+Profil doğrulama
+
+Kullanıcı JSON metnini eklediğinde:
+
+JSON sözdizimi kontrol edilsin.
+
+Eksik alanlar tespit edilsin.
+
+Desteklenmeyen protokoller bildirilsin.
+
+VLESS, VMess, Trojan ve Shadowsocks URI formatları desteklenen motorlara göre ayrıştırılsın.
+
+Hatalar anlaşılır şekilde gösterilsin.
+
+Profil doğrulanmadan içe aktarılmış gibi gösterilmesin.
+
+Önizleme
+
+Profil doğrulandıktan sonra:
+
+Profil adı.
+
+Protokol.
+
+Sunucu adresi.
+
+Port.
+
+TLS bilgisi.
+
+Transport türü.
+
+Önizleme ekranı gösterilsin.
+
+Private key, password, UUID ve secret gibi gizli bilgiler önizlemede maskelensin.
+
+Kullanıcı onayladıktan sonra profili kaydet.
+
+5. PROFILE IMPORT EXPERIENCE
+
+Mevcut profil içe aktarma sistemini de aynı tasarım anlayışıyla geliştir.
+
+Desteklenen formatlar:
+
+V2Ray JSON
+
+VLESS URI
+
+VMess URI
+
+Trojan URI
+
+Shadowsocks URI
+
+WireGuard Config
+
+OpenVPN .ovpn
+
+Outline Access Key
+
+SOCKS4 / SOCKS5
+
+HTTP / HTTPS Proxy
+
+TXT dosyası
+
+Dosya seçimi, metin yapıştırma ve URL üzerinden içe aktarma seçenekleri ayrı ve anlaşılır butonlarla sunulsun.
+
+Uzak URL'den profil indirilirken HTTPS, yanıt boyutu, timeout ve güvenlik kontrolleri uygulansın.
+
+İçe aktarılan profiller otomatik bağlanmasın.
+
+6. LIVE SERVER DETAIL
+
+Bir sunucu kartına dokunulduğunda kompakt detay ekranı aç.
+
+Gösterilecek bilgiler:
+
+Ülke ve bayrak.
+
+IP adresi.
+
+Port.
+
+Protokol.
+
+Gerçek ping.
+
+Son kontrol tarihi.
+
+Erişilebilirlik.
+
+Favorilere ekle.
+
+Bağlan.
+
+Yeniden test et.
+
+Bağlan butonu yalnızca desteklenen motor ve geçerli profil varsa aktif olsun.
+
+7. DESIGN SYSTEM
+
+Bütün yeni ekranlarda mevcut GoatXr tasarım kimliğini koru.
+
+Modern Bootstrap esintili kartlar.
+
+Kompakt bilgi düzeni.
+
+Dark Navy arka plan.
+
+Cyan / Teal vurgular.
+
+Hafif glassmorphism.
+
+Okunaklı metinler.
+
+Tutarlı ikonlar.
+
+Mobil uyumlu tasarım.
+
+Büyük ve gereksiz kartlardan kaçın.
+
+8. EXISTING COUNTRY ACCESS POLICY
+
+Mevcut bölgesel erişim politikasını değiştirme.
+
+Engelli ülkeler mevcut backend politikasına göre uygulanmaya devam etsin.
+
+Ülke erişim engeli ile VPN çıkış sunucusu filtrelerini birbirine karıştırma.
+
+9. TEST VE TAMAMLANMA
+
+API'den gelen sunucular otomatik test ediliyor mu?
+
+Ping değerleri gerçek ölçüm mü?
+
+Timeout doğru gösteriliyor mu?
+
+Kompakt kartlar küçük ekranlarda düzgün mü?
+
+IP ve port doğru görüntüleniyor mu?
+
+Online ve Offline durumları doğru mu?
+
+V2Ray JSON editörü kaydırılabiliyor mu?
+
+JSON biçimlendirme çalışıyor mu?
+
+Profil doğrulama hataları doğru gösteriliyor mu?
+
+Mevcut VPN bağlantı sistemi bozulmadan çalışıyor mu?
+
+Özellikler gerçekten çalışmadan tamamlandı olarak işaretleme.
+
+Son hedef: GoatXr, yüzlerce sunucuyu kolayca tarayabildiğin, canlı bağlantı durumlarını görebildiğin ve konfigürasyonlarını zahmetsizce yönetebildiğin modern bir VPN kontrol paneline dönüşsün.
+

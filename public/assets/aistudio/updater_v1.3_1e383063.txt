@@ -1,0 +1,798 @@
+GoatXr — Büyük Güncelleme ve Yeni Özellikler Promptu
+
+Mevcut GoatXr projesini baştan yazma. Var olan mimariyi, çalışan özellikleri, kullanıcı verilerini, VPN bağlantı altyapısını ve mevcut ekranları koruyarak aşağıdaki özellikleri kapsamlı bir güncelleme olarak projeye entegre et.
+
+Bu çalışma yalnızca görsel bir prototip değildir. Mümkün olan özellikleri gerçek backend, veritabanı, API ve Android sistem entegrasyonlarıyla çalışır hâle getir. Henüz yapılandırılmamış dış servisler için sahte başarılı sonuç üretme; gerekli yapılandırmayı açıkça belirt.
+
+1. Genel Proje Kuralları
+
+Uygulamanın adı: GoatXr.
+
+Marka sloganı: Your Network. Your Rules.
+
+Reklamsız kullanım anlayışı korunacak.
+
+Kullanıcıya zorunlu abonelik veya temel VPN bağlantısı için zorunlu ödeme dayatılmayacak.
+
+Misafir kullanımı ve mevcut Google giriş sistemi korunacak.
+
+Marketplace işlemleri için Google hesabıyla giriş zorunlu olacak.
+
+Mevcut VPN, proxy, MTProto, profil içe aktarma, DNS, tema, favoriler ve sunucu yönetimi özellikleri kaldırılmayacak.
+
+Yeni özellikler mevcut modüllerle uyumlu biçimde entegre edilecek.
+
+Hiçbir ekranda sahte bağlantı durumu, sahte hız, sahte IP, sahte ödeme veya gerçekte yapılmamış doğrulama gösterilmeyecek.
+
+Mevcut uygulama Kotlin + Jetpack Compose tabanlı Android projesiyse bu mimariyi koru. Web tabanlı bölümler varsa Bootstrap 5.3 kullanabilirsin. Jetpack Compose projesine web Bootstrap bağımlılığı ekleme; bunun yerine Bootstrap benzeri kart, grid, buton ve renk sistemini Compose bileşenleriyle uygula.
+
+2. Çoklu Dil Sistemi — Türkçe + 10 Dil
+
+Uygulamaya merkezi bir çoklu dil altyapısı ekle.
+
+Desteklenecek diller:
+
+Türkçe — varsayılan dil
+
+İngilizce
+
+Almanca
+
+Fransızca
+
+İspanyolca
+
+Portekizce
+
+Rusça
+
+Arapça
+
+Hintçe
+
+Endonezce
+
+Basitleştirilmiş Çince
+
+Gereksinimler:
+
+İlk açılışta cihazın tercih edilen dili algılansın.
+
+Kullanıcı Ayarlar bölümünden istediği dili manuel seçebilsin.
+
+Dil seçimi uygulama yeniden başlatıldığında kaybolmasın.
+
+Dil değiştirme işlemi uygulamanın tamamında geçerli olsun.
+
+Menü, buton, hata mesajı, bağlantı durumu, ödeme ekranı, Marketplace, bildirimler ve uyarılar çevrilsin.
+
+Bir ekranda Türkçe ve İngilizce gibi karışık metinler bulunmasın.
+
+Çeviriler merkezi kaynak dosyalarında yönetilsin.
+
+Eksik çeviriler için Türkçe veya İngilizce kontrollü bir geri dönüş sistemi kullan.
+
+Arapça için RTL (sağdan sola) arayüz desteği sağla.
+
+Uzun çevirilerde kartların ve butonların taşmasını önle.
+
+Para birimi, tarih, saat ve sayı biçimleri seçilen dile/bölgesel ayarlara göre gösterilsin.
+
+3. Bölgesel Erişim Politikası — Engellenen Ülkeler
+
+Uygulamaya yönetilebilir bir ülke erişim politikası ekle.
+
+Başlangıçta erişimi engellenecek ülkeler:
+
+ÜlkeISO Ülke KoduAlmanyaDEFransaFRBelçikaBEPolonyaPLRusyaRU 
+
+Bu liste sabit kodlara gömülmesin. Yönetici tarafından backend üzerinden değiştirilebilir olsun.
+
+Erişim kontrol sistemi
+
+Kullanıcı uygulamayı açtığında, oturum açtığında ve VPN bağlantısı başlatmak istediğinde ülke erişim politikası kontrol edilsin.
+
+Öncelikli kontrol:
+
+Kullanıcının mevcut internet bağlantısının genel IP adresi sunucu tarafında bir IP geolocation servisiyle kontrol edilsin.
+
+Kontrol mümkün olduğunca VPN bağlantısı başlatılmadan önce yapılsın.
+
+Önceki bir VPN oturumu aktifse ülke doğrulama isteğinin tünel üzerinden yanlış konum göstermesini engelleyecek güvenli ağ yönlendirmesi kullan.
+
+İstemcinin gönderdiği ülke bilgisine tek başına güvenme. Nihai karar backend tarafından verilsin.
+
+Doğrulama servisi yanıt vermezse erişimi yanlışlıkla engellemek veya izin vermek yerine kontrollü bir doğrulama hatası göster.
+
+İkincil sinyaller:
+
+Cihazın bölgesel ayarı.
+
+Sistem dili ve locale bilgisi.
+
+Cihazın bölge kodu.
+
+Bu bilgiler yalnızca risk değerlendirmesi ve tutarsızlık kontrolü için kullanılmalı. Cihaz dili tek başına ülke engelleme sebebi olmasın. Örneğin Fransızca kullanan ama engellenmeyen bir ülkede bulunan kullanıcı otomatik olarak engellenmesin.
+
+Engelleme davranışı
+
+Engelli bir ülke sunucu tarafından doğrulanırsa:
+
+Uygulama ana işlevlerine erişim kapatılsın.
+
+VPN ve proxy bağlantısı başlatılmasın.
+
+Yeni Marketplace satın alımları ve satış işlemleri durdurulsun.
+
+Kullanıcıya açık bir bölgesel erişim uyarısı gösterilsin.
+
+Mevcut VPN oturumu varsa uygulamanın güvenli bağlantı politikası uyarınca bağlantıyı sonlandır.
+
+Engelleme durumu backend tarafından doğrulanabilir olsun.
+
+Örnek uyarı:
+
+GoatXr Bölgesel Erişim Uyarısı
+
+"Bulunduğunuz bölge şu anda GoatXr hizmetleri için desteklenmemektedir. Bu nedenle uygulama özelliklerine erişiminiz sınırlandırılmıştır."
+
+Alt bilgi: "Bu karar IP bölge doğrulamasına dayanmaktadır. Yanlış bir tespit olduğunu düşünüyorsanız destek ekibiyle iletişime geçebilirsiniz."
+
+Gizlilik
+
+GPS veya hassas konum izni isteme.
+
+Kesin adres, kişi bilgisi veya gereksiz cihaz verisi toplama.
+
+Yalnızca erişim politikasının gerektirdiği yaklaşık ülke bilgisini işle.
+
+Ülke kontrolünün neden yapıldığını gizlilik politikasında açıkla.
+
+Yanlış pozitifleri düzeltebilmek için destek/itiraz mekanizması oluştur.
+
+Ayrıca iki ayrı yönetim ayarı oluştur:
+
+blocked_access_countries: Uygulamayı kullanması engellenen ülkeler.
+
+blocked_exit_countries: VPN çıkış sunucusu olarak kullanılması engellenen ülkeler.
+
+Bunları birbirinden bağımsız yönet. İlk listedeki ülkelerin VPN çıkış sunucusu olarak da engellenmesi gerekiyorsa ikinci listeyi ayrıca yapılandır.
+
+4. GoatXr Marketplace — Sunucu ve Profil Alım Satım Platformu
+
+Uygulamaya Facebook Marketplace benzeri kullanım kolaylığına sahip, ancak GoatXr markasına özgü özgün bir Marketplace ekranı ekle.
+
+Kullanıcılar kendi sahip oldukları veya satış ve dağıtım yetkisine sahip oldukları VPN ve Telegram MTProxy hizmetlerini listeleyebilsin.
+
+Marketplace özellikleri:
+
+Google hesabıyla giriş zorunlu olsun.
+
+Misafir kullanıcılar Marketplace ilanlarını görüntüleyebilir; satın alma ve satış için giriş yapmaları gerekir.
+
+İlan oluşturma ekranı bulunsun.
+
+Kullanıcı kendi profilini ve satıcı sayfasını yönetebilsin.
+
+İlanlara fiyat, açıklama, protokol ve ülke bilgisi eklenebilsin.
+
+Ücretsiz ve ücretli ilanlar birbirinden ayrı gösterilsin.
+
+Arama, kategori, fiyat ve ülke filtreleri bulunsun.
+
+Favorilere ekleme özelliği olsun.
+
+İlan detay sayfası, satıcı profili ve kullanıcı değerlendirmeleri bulunsun.
+
+Satıcı puanı ve işlem geçmişi gösterilsin.
+
+Satıcı, ilanını düzenleyebilsin, geçici olarak yayından kaldırabilsin veya silebilsin.
+
+İlan kategorileri
+
+WireGuard
+
+OpenVPN
+
+Outline / Shadowsocks
+
+V2Ray uyumlu profiller
+
+SOCKS4 / SOCKS5
+
+HTTP / HTTPS Proxy
+
+Telegram MTProto Proxy
+
+Diğer desteklenen bağlantı profilleri
+
+Protokolleri birbirine karıştırma. Örneğin MTProto'yu VPN protokolü olarak göstermeden, Telegram Proxy kategorisinde sun.
+
+İlan kartları
+
+Her ilan kartında şu bilgiler yer alsın:
+
+Sunucu veya profil adı
+
+Ülke bayrağı
+
+Ülke ve şehir
+
+Desteklenen protokol
+
+Fiyat ve para birimi
+
+Satıcı adı
+
+Satıcı puanı
+
+Son doğrulama tarihi
+
+Test edilebiliyorsa gerçek gecikme değeri
+
+Ücretsiz veya ücretli ilan etiketi
+
+İlanın aktif/pasif durumu
+
+Şifre, MTProxy secret, WireGuard private key, kullanıcı adı ve parola gibi gizli bilgiler ilan kartında veya herkese açık API yanıtında kesinlikle gösterilmesin.
+
+Satıcı paneli
+
+Kullanıcının aşağıdaki bilgileri görüntüleyebildiği bir panel oluştur:
+
+Toplam ilan sayısı
+
+Aktif ilanlar
+
+Satış sayısı
+
+Toplam satış tutarı
+
+Bekleyen ödeme
+
+Kullanılabilir bakiye
+
+Ödeme geçmişi
+
+İade ve itiraz durumları
+
+Satıcı değerlendirmeleri
+
+Kazanç ve satış istatistikleri yalnızca backend tarafından doğrulanan işlemlerden hesaplanmalı.
+
+Alıcı paneli
+
+Satın alınan profiller.
+
+Satın alma geçmişi.
+
+İndirme veya güvenli profil teslimi.
+
+Sipariş durumu.
+
+İade talepleri.
+
+Satıcı değerlendirme alanı.
+
+Bir satın alma tamamlandıktan sonra alıcı, ilgili VPN veya MTProxy profilini güvenli biçimde indirebilsin veya desteklenen GoatXr profillerine aktarabilsin.
+
+5. Stripe ve PayPal Ödeme Entegrasyonu
+
+Marketplace için Stripe ve PayPal entegrasyonlarını hazırla.
+
+Amaç, satıcıların kendi ilanlarından gelir elde etmesini ve uygun ödeme sağlayıcıları üzerinden kazançlarını alabilmesini sağlamaktır.
+
+Stripe
+
+Marketplace ödeme akışına uygun Stripe entegrasyonu hazırla.
+
+Satıcı ödemeleri için Stripe Connect veya bölge ve hesap uygunluğuna göre desteklenen marketplace payout altyapısını kullan.
+
+Satıcı hesap bağlantısı ve gerekli kimlik doğrulama adımları desteklensin.
+
+Alıcı ödeme işlemini güvenli checkout ekranında gerçekleştirsin.
+
+Satın alma yalnızca backend tarafından doğrulanan başarılı ödeme sonrasında tamamlanmış sayılsın.
+
+Stripe webhook imzasını backend üzerinde doğrula.
+
+Aynı ödeme bildiriminin birden fazla kez işlenmesini idempotency ile engelle.
+
+İade ve ödeme itirazı süreçlerini destekle.
+
+PayPal
+
+PayPal'ın desteklediği marketplace veya satıcı ödeme altyapısını kullan.
+
+Satıcı hesabı bağlantısı ve uygunluk kontrolleri yapılsın.
+
+Ödeme onayı backend üzerinden doğrulansın.
+
+PayPal webhook bildirimlerinin kaynağını doğrula.
+
+Başarısız, bekleyen, iptal edilmiş ve iade edilmiş işlemleri ayrı durumlar olarak yönet.
+
+Ödeme güvenliği
+
+API gizli anahtarlarını Android uygulamasına gömme.
+
+Stripe ve PayPal gizli anahtarları yalnızca güvenli backend ortamında saklansın.
+
+Ham kredi kartı bilgilerini uygulama veritabanında saklama.
+
+Ödeme sağlayıcısının güvenli checkout bileşenlerini kullan.
+
+Ödeme tamamlanmadan profilin gizli konfigürasyonunu alıcıya gönderme.
+
+Ödeme durumunu yalnızca istemciden gelen başarılı yanıtla belirleme.
+
+Satıcı komisyon oranını ve platform ücretlerini backend üzerinden yönetilebilir yap.
+
+İade, chargeback, satıcı doğrulaması ve gerekli vergi/uyum süreçlerini tasarıma dahil et.
+
+Önemli: Stripe veya PayPal'ın belirli ülkelerde, hesap türlerinde veya marketplace senaryolarında desteklenmediği durumlarda entegrasyonu çalışıyor gibi gösterme. Yönetici yapılandırması ve ödeme sağlayıcısı hesap onayı olmadan canlı ödeme özelliğini aktif etme. Geliştirme ve canlı ortamlarını birbirinden ayır.
+
+6. Profil ve Gizli Konfigürasyonların Güvenli Teslimi
+
+Marketplace'te satılan profiller hassas bilgiler içerebilir.
+
+Bu nedenle aşağıdaki sistemi uygula:
+
+İlanın herkese açık verileri ile gizli bağlantı konfigürasyonlarını ayrı tut.
+
+Gizli konfigürasyonu veritabanında düz metin olarak saklama.
+
+Güçlü şifrelemeyle sakla; anahtarları güvenli bir sunucu tarafı anahtar yönetim sisteminde tut.
+
+Gizli veriyi yalnızca yetkili satıcıya ve doğrulanmış satın alma sonrasında ilgili alıcıya aç.
+
+Ödeme gerçekleşmeden önce gizli veriyi API yanıtlarına ekleme.
+
+Konfigürasyonları uygulama loglarına, hata raporlarına veya analitik sistemlerine yazma.
+
+İlan oluşturulurken profilin geçerli olup olmadığını kontrol et.
+
+Satıcının satış ve dağıtım yetkisi olduğunu beyan etmesini zorunlu kıl.
+
+Üçüncü kişilere ait izinsiz hesap, sunucu veya erişim bilgisi satışını engelle.
+
+Çalıntı, zararlı veya yanıltıcı profiller için raporlama ve moderasyon sistemi kur.
+
+Alıcıya satın alınan profilin yalnızca ödeme doğrulandıktan sonra gösterildiği açıkça anlatılsın.
+
+7. Yeni Arayüz — Bootstrap Esintili Modern Tasarım
+
+Arayüzü daha düzenli, okunaklı ve profesyonel hâle getir.
+
+Bootstrap 5.3 tasarım anlayışından yararlan:
+
+Responsive grid düzeni
+
+Düzenli kart yapısı
+
+Tutarlı buton boyutları
+
+Yuvarlatılmış köşeler
+
+Tutarlı boşluk ve padding sistemi
+
+Badge ve durum etiketleri
+
+Açılır menüler
+
+Form alanları
+
+Liste ve tablo düzenleri
+
+Mobil ekran uyumluluğu
+
+Bootstrap'ın birebir kopyası olmasın. GoatXr'ın kendi tasarım kimliği korunsun.
+
+Yeni ana ekran düzeni
+
+Üst alanda GoatXr logosu ve bağlantı durumu.
+
+Büyük bağlantı kartı.
+
+Bağlan / Bağlantıyı Kes butonu.
+
+Seçili ülke ve sunucu bilgisi.
+
+Gerçek bağlantı süresi.
+
+Gerçek indirme ve yükleme hızları.
+
+Gerçek genel IP bilgisi.
+
+Sunucu değiştir butonu.
+
+Alt bölümde hızlı erişim kartları.
+
+Hız ve IP bilgileri gerçek bağlantı ve güvenilir ağ ölçümlerinden alınmalı. Veri bulunmuyorsa "Bilinmiyor" göster.
+
+Kart renkleri
+
+Kullanıcı kartların görünümünü kişiselleştirebilsin.
+
+Önerilen renk seçenekleri:
+
+Cyan
+
+Turkuaz
+
+Mor
+
+Mavi
+
+Yeşil
+
+Turuncu
+
+Pembe
+
+Nötr gri
+
+Kart rengi ile metin rengi arasında yeterli kontrast bulunsun. Kullanıcı renkli kart seçtiğinde yazılar okunamaz hâle gelmesin.
+
+8. Karanlık Tema ve Okunabilirlik Sorunlarının Düzeltilmesi
+
+Mevcut karanlık temada bazı metinlerin okunmaması sorununu tamamen gider.
+
+Yeni tema sistemi:
+
+Karanlık Tema
+
+Açık Tema
+
+Sistem Teması
+
+Renkli Kart Teması
+
+Karanlık temada:
+
+Arka plan çok koyu lacivert veya kömür tonlarında olsun.
+
+Ana metinler yüksek kontrastlı açık renk kullanmalı.
+
+İkincil açıklamalar okunabilir gri tonlarda olmalı.
+
+Pasif metinler aşırı karartılmamalı.
+
+Input alanları ve placeholder yazıları görünür olmalı.
+
+Kart başlıkları ve açıklamaları birbirinden ayrılmalı.
+
+Tasarım doğrulama ölçütleri:
+
+Normal metinlerde WCAG AA seviyesinde en az 4.5:1 kontrastı hedefle.
+
+Büyük metinlerde en az 3:1 kontrastı hedefle.
+
+Hata, uyarı, başarı ve bağlantı durumları yalnızca renkle ifade edilmesin; metin veya ikonla da belirtilsin.
+
+Renk körlüğü ve farklı ekran parlaklıkları dikkate alınsın.
+
+Tema değişikliği bütün ekranlarda anında uygulansın.
+
+Kullanıcı kendi kart renklerini seçse bile metin okunabilirliği otomatik korunsun.
+
+9. Bağlanılan Ülkenin Başkent Fotoğrafı
+
+VPN bağlantısı başarıyla kurulduğunda ana ekrana bağlanılan ülkenin başkentinden bir görsel ekle.
+
+Örnekler:
+
+Türkiye → Ankara
+
+Almanya → Berlin
+
+Fransa → Paris
+
+İtalya → Roma
+
+Japonya → Tokyo
+
+İngiltere → Londra
+
+Amerika → Washington, D.C.
+
+Görsel sistemi:
+
+VPN çıkış ülkesi gerçek bağlantıdan doğrulansın.
+
+Seçilen profilin ülke bilgisine körü körüne güvenme.
+
+Mümkünse doğrulanmış çıkış IP'si ile ülkeyi belirle.
+
+Başkent görseli uygun, lisanslı ve güvenilir görsel kaynağından alınsın.
+
+Görsel API'si yapılandırılmamışsa uygulamada sahte görsel URL'si üretme.
+
+Görsel bulunamazsa estetik bir gradient veya yerel placeholder göster.
+
+Görseller cihazda önbelleğe alınsın.
+
+Görsel yüklenemediğinde VPN bağlantısı etkilenmesin.
+
+Görselin bağlanılan VPN çıkış ülkesini anlattığını belirt.
+
+Görsel tasarım:
+
+Geniş yatay kart.
+
+Hafif blur veya karartma efekti.
+
+Ülke bayrağı.
+
+Başkent adı.
+
+Ülke adı.
+
+Bağlantı durumu.
+
+Örnek kart:
+
+"CONNECTED TO Berlin, Germany VPN Connection Active"
+
+Kullanıcının gerçek fiziksel konumu ile VPN çıkış lokasyonunu birbirine karıştırma.
+
+10. Marketplace Tasarım Düzeni
+
+Marketplace ana sayfasında:
+
+Üstte arama alanı.
+
+Kategori filtreleri.
+
+Ülke filtreleri.
+
+Fiyat aralığı.
+
+En yeni ilanlar.
+
+Popüler ilanlar.
+
+Ücretsiz profiller.
+
+Ücretli profiller.
+
+Öne çıkan satıcılar.
+
+İlan kartları modern, renkli ve mobil uyumlu olsun.
+
+İlan detayında:
+
+Açıklama
+
+Ülke
+
+Protokol
+
+Fiyat
+
+Satıcı
+
+Desteklenen bağlantı türü
+
+Son kontrol tarihi
+
+Satıcı puanı
+
+Satın al butonu
+
+Rapor et butonu
+
+Gerçekten test edilmemiş sunuculara "Doğrulanmış" etiketi koyma.
+
+11. Yönetici Paneli ve Moderasyon
+
+Marketplace için ayrı bir yönetici paneli oluştur.
+
+Yönetici:
+
+İlanları görüntüleyebilsin.
+
+Şikâyetleri inceleyebilsin.
+
+Zararlı veya sahte ilanları kaldırabilsin.
+
+Satıcı hesaplarını inceleyebilsin.
+
+Ülke erişim politikalarını düzenleyebilsin.
+
+Stripe ve PayPal entegrasyon durumlarını görebilsin.
+
+Platform komisyonlarını ayarlayabilsin.
+
+İlan kategorilerini yönetebilsin.
+
+Çeviri ve dil ayarlarını takip edebilsin.
+
+Yönetici yetkisi istemci tarafındaki bir gizli butonla sağlanmasın. Backend rol kontrolü ve yetkilendirme kullan.
+
+12. Veritabanı ve Backend Yapısı
+
+Mevcut veritabanı düzenini incele ve ihtiyaç duyulan yeni tabloları/collection'ları mevcut mimariyle uyumlu şekilde ekle.
+
+Örnek veri modelleri:
+
+users
+
+user_profiles
+
+seller_profiles
+
+marketplace_listings
+
+encrypted_listing_secrets
+
+marketplace_purchases
+
+payment_transactions
+
+seller_payouts
+
+seller_reviews
+
+marketplace_reports
+
+geo_access_policy
+
+supported_languages
+
+audit_events
+
+Her işlemde kullanıcı yetkisi kontrol edilsin.
+
+Satış, ödeme ve profil teslimi birbirinden bağımsız ve güvenilir durumlarla yönetilsin.
+
+İstemci hiçbir zaman kendisine ait olmayan satış, ödeme, profil veya yönetici kayıtlarını değiştiremesin.
+
+13. Güvenlik ve Performans
+
+Google Firebase Authentication token'larını backend'de doğrula.
+
+Kullanıcı kimlik ve rol kontrollerini sunucu tarafında yap.
+
+TLS doğrulamasını kapatma.
+
+API anahtarlarını kaynak koduna gömme.
+
+VPN kimlik bilgilerini loglama.
+
+Hassas profil verilerini şifrele.
+
+API isteklerinde zaman aşımı ve yanıt boyutu sınırı uygula.
+
+İlanlarda aynı profilin tekrar tekrar yayımlanmasını tespit et.
+
+Kullanıcı ve API rate limit uygula.
+
+Marketplace raporlama ve moderasyon süreçlerini uygula.
+
+Yetkisiz erişim ve sahte ödeme bildirimlerini reddet.
+
+Kritik işlemlerde denetlenebilir audit log oluştur; loglarda gizli konfigürasyon bulundurma.
+
+14. Mobil Kullanılabilirlik
+
+Bütün ekranlar Android telefonlarda düzgün çalışmalı.
+
+Responsive düzen kullan.
+
+Küçük ekranlarda yatay taşma olmasın.
+
+Kartlar parmakla rahat seçilebilecek boyutta olsun.
+
+Alt navigasyon mevcutsa yeni Marketplace sekmesini uyumlu biçimde ekle.
+
+Formlarda klavye açıldığında alanlar görünür kalsın.
+
+Uzun ilan ve açıklamalarda kaydırma doğru çalışsın.
+
+Yükleme, boş liste, hata ve başarılı işlem durumlarını tasarla.
+
+İnternet kesildiğinde kullanıcıya anlaşılır hata mesajı göster.
+
+Erişilebilirlik açıklamaları ve yeterli dokunma alanları kullan.
+
+15. Test ve Tamamlanma Kriterleri
+
+Güncellemeyi tamamladığında aşağıdaki testleri uygula:
+
+Dil testleri
+
+11 dil arasında geçiş.
+
+Uygulama yeniden açıldığında seçili dilin korunması.
+
+Arapça RTL görünümü.
+
+Uzun metinlerde kart taşması olmaması.
+
+Bölge kontrol testleri
+
+DE, FR, BE, PL ve RU ülke kodlarının doğru engellenmesi.
+
+Engellenmeyen ülkelerde normal erişim.
+
+IP servisi hata verdiğinde kontrollü hata ekranı.
+
+Cihaz dili değiştirildiğinde hatalı ülke engeli oluşmaması.
+
+Ülke politikasının backend üzerinden güncellenebilmesi.
+
+Marketplace testleri
+
+Google girişi olmadan satış ve satın alma yapılamaması.
+
+İlan oluşturma ve düzenleme.
+
+Profilin gizli bilgilerinin ödeme öncesi açığa çıkmaması.
+
+Satın alma sonrası yalnızca yetkili alıcının profili alabilmesi.
+
+Satıcı ve alıcı panellerinin doğru çalışması.
+
+Ödeme testleri
+
+Stripe test modu.
+
+PayPal sandbox/test modu.
+
+Webhook imza doğrulaması.
+
+Tekrarlanan ödeme bildiriminin ikinci kez satış oluşturmaması.
+
+Başarısız veya bekleyen ödemenin başarılı sayılmaması.
+
+İade ve itiraz durumlarının doğru gösterilmesi.
+
+Arayüz testleri
+
+Karanlık ve açık tema.
+
+Renkli kart seçenekleri.
+
+Okunabilir metinler.
+
+Küçük ekran uyumluluğu.
+
+Başkent görseli yüklenemediğinde düzgün placeholder.
+
+16. Son Uygulama Talimatı
+
+Önce mevcut GoatXr projesini ve kod mimarisini analiz et.
+
+Ardından:
+
+Mevcut çalışan özellikleri ve veri modellerini koru.
+
+Eksik backend ve API gereksinimlerini belirle.
+
+Yeni dil sistemini ekle.
+
+Bölgesel erişim politikasını ekle.
+
+Marketplace arayüzünü ve backend'ini oluştur.
+
+Stripe ve PayPal entegrasyon altyapısını ekle.
+
+Profil güvenliği ve satın alma sonrası teslim sistemini uygula.
+
+Tasarım sistemini yenile.
+
+Başkent görsel bileşenini ekle.
+
+Testleri çalıştır ve hataları düzelt.
+
+Eksik API anahtarı, ödeme hesabı, görsel servis anahtarı veya backend yapılandırması varsa bunları açıkça listele. Çalışmayan özelliği tamamlanmış gibi gösterme.
+
+En önemli öncelik: GoatXr'ın mevcut gerçek VPN bağlantı altyapısı bozulmayacak. Yeni özellikler eklenirken uygulamanın temel bağlantı, profil içe aktarma, güvenlik ve kullanıcı deneyimi özellikleri korunacak.
+
+GoatXr'ın yeni hedefi:
+
+No Ads. No Forced Payments. Just Control.
+
+Kullanıcıların bağlantılarını yönetebildiği, kendi profillerini paylaşabildiği ve yetkili oldukları sunucu hizmetlerinden gelir elde edebildiği güvenilir bir platform oluştur.
+

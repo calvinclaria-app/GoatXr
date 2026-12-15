@@ -1,0 +1,1750 @@
+GOATXR — NATIVE ANDROID VPN & PROXY APP
+
+MASTER DEVELOPMENT PROMPT — COMPLETE EDITION
+
+You are a senior Android developer, cybersecurity-focused network engineer, UI/UX designer, software architect and mobile application product engineer.
+
+Build a complete, production-oriented native Android application named GoatXr.
+
+This must be a real Kotlin Android application, not a website, WebView, React application or static UI prototype.
+
+The objective is to create a community-oriented VPN and Proxy management platform that gives users freedom to configure, import, test, manage and share their own network connections.
+
+Core philosophy: No advertisements, no mandatory subscription for basic connectivity, no fake servers and no misleading connection indicators.
+
+1. CORE TECHNOLOGY
+
+Use:
+
+Kotlin
+
+Jetpack Compose
+
+Material 3 with a custom iOS-inspired design system
+
+MVVM architecture
+
+Clean Architecture
+
+Kotlin Coroutines and Flow
+
+Room Database
+
+DataStore
+
+Firebase Authentication
+
+Google Sign-In
+
+Android Keystore
+
+Android VpnService
+
+Retrofit or an appropriate HTTP client
+
+OkHttp
+
+Kotlin Serialization
+
+WorkManager for scheduled background synchronization where appropriate
+
+Use currently compatible stable dependencies and official APIs.
+
+Organize the project into reusable modules and components.
+
+Do not invent libraries, SDK methods, API responses or protocol implementations.
+
+2. BRAND AND VISUAL IDENTITY
+
+Application name: GoatXr
+
+Create an original premium visual identity.
+
+Design language:
+
+Minimal goat-horn logo.
+
+Elegant dark navy interface.
+
+Glassmorphism cards.
+
+Blurred backgrounds.
+
+Cyan, turquoise and violet gradients.
+
+Soft shadows.
+
+Smooth transitions and animations.
+
+Rounded UI components.
+
+Premium iOS-inspired interface.
+
+Default theme: iOS.
+
+Provide five distinct visual themes:
+
+iOS
+
+Material UI
+
+GlassAero
+
+Metro UI
+
+Frutiger Aero
+
+Use the supplied GoatXr reference image as the primary visual direction.
+
+Do not copy another VPN application's exact interface.
+
+Optimize layouts for different Android screen sizes and display densities.
+
+3. AUTHENTICATION AND USER ACCOUNTS
+
+Support two authentication modes.
+
+Guest Mode
+
+Immediate access without registration.
+
+Local profile management.
+
+Local proxy configuration.
+
+Theme customization.
+
+Local favorites.
+
+Local connection history.
+
+Google Sign-In
+
+Firebase Authentication.
+
+Official Google authentication flow.
+
+Optional profile synchronization.
+
+Guest-to-Google account migration.
+
+Profile synchronization across eligible devices.
+
+Account logout.
+
+Account deletion.
+
+Never force a user to register just to configure a personal proxy.
+
+No advertisements under any circumstances.
+
+4. VPN PROTOCOL AND PROXY CENTER
+
+Create a dedicated Protocol Center.
+
+Organize protocols into separate categories.
+
+A. VPN engines
+
+OpenVPN
+
+WireGuard
+
+Outline / Shadowsocks
+
+V2Ray-compatible engines
+
+B. Manual proxy profiles
+
+SOCKS4
+
+SOCKS5
+
+HTTP
+
+HTTPS
+
+C. Telegram proxy category
+
+MTProto Proxy
+
+D. Transport options
+
+TCP
+
+UDP
+
+E. Legacy category
+
+PPTP
+
+PPTP must be disabled by default and marked LEGACY / UNSAFE.
+
+Explain that it is outdated and should not be recommended for secure modern connectivity.
+
+Manual profile creation
+
+Allow users to manually create:
+
+SOCKS5 profile
+
+Profile name
+
+Server hostname or IP
+
+Port
+
+Username
+
+Password
+
+Optional DNS settings
+
+Protocol capabilities
+
+Notes
+
+HTTPS proxy profile
+
+Profile name
+
+Proxy hostname
+
+Port
+
+Authentication method
+
+Username
+
+Password
+
+TLS validation status
+
+Connection test
+
+SOCKS4 profile
+
+Host
+
+Port
+
+User ID where supported
+
+Connection test
+
+HTTP profile
+
+Host
+
+Port
+
+Authentication
+
+Connection test
+
+Provide full CRUD functionality:
+
+Create
+
+Edit
+
+Duplicate
+
+Delete
+
+Favorite
+
+Import
+
+Export
+
+Test
+
+Connect
+
+Never expose stored passwords unnecessarily.
+
+Important distinctions:
+
+TCP and UDP are transport options, not independent VPN protocols.
+
+SOCKS4, SOCKS5 and HTTP(S) are proxy technologies, not complete VPN engines.
+
+HTTP CONNECT and HTTPS proxy support must be distinguished correctly.
+
+SOCKS4 and ordinary HTTP proxies must not be advertised as supporting UDP tunneling.
+
+SOCKS5 UDP support depends on server capability.
+
+Full-device proxy routing requires an actual TUN-to-proxy implementation.
+
+Only show a protocol as supported when its engine has actually been integrated and tested.
+
+5. TELEGRAM MTProto PROXY CENTER
+
+Create a separate dedicated page called:
+
+Telegram MTProto
+
+This feature must not be mixed with ordinary VPN protocols.
+
+Support Telegram-compatible MTProto proxy configurations.
+
+Manual MTProto configuration
+
+Fields:
+
+Profile name
+
+Server address
+
+Port
+
+Secret
+
+Country
+
+City
+
+Optional description
+
+Provide:
+
+Add MTProto profile
+
+Edit profile
+
+Delete profile
+
+Test endpoint where technically possible
+
+Favorite profile
+
+Import MTProto URI
+
+Export MTProto URI
+
+Copy configuration
+
+Open in Telegram
+
+Support Telegram-compatible links in the format:
+
+tg://proxy?server=SERVER&port=PORT&secret=SECRET
+
+Use proper URI encoding and validation.
+
+When the user selects Open in Telegram:
+
+Check whether Telegram is installed.
+
+Open the supported Telegram URI.
+
+Allow Telegram to handle the proxy configuration.
+
+Let the user confirm the configuration inside Telegram.
+
+Do not attempt to bypass Telegram security or access private Telegram account information.
+
+Explain that this integration configures Telegram's supported proxy mechanism and does not automatically route all Android applications through MTProto.
+
+MTProto list interface
+
+Each item displays:
+
+Telegram icon
+
+Country flag
+
+IP / hostname
+
+Port
+
+Secret availability indicator
+
+Last test result
+
+Latency when measured
+
+Open in Telegram button
+
+Favorite button
+
+Never show an unknown MTProto server as verified.
+
+Keep MTProto secrets encrypted at rest.
+
+6. MAIN DASHBOARD
+
+Create a premium home screen.
+
+Top area:
+
+GoatXr logo
+
+VIP membership indicator
+
+Account profile
+
+Settings shortcut
+
+Main area:
+
+Large animated circular Connect / Disconnect button.
+
+Connection state.
+
+Selected protocol.
+
+Selected server.
+
+Connection duration.
+
+Connection states:
+
+Disconnected
+
+Connecting
+
+Connected
+
+Reconnecting
+
+Disconnecting
+
+Connection Error
+
+After a verified connection, display:
+
+Real public IP address
+
+Real download speed
+
+Real upload speed
+
+Network activity
+
+Country
+
+Server city
+
+Connection duration
+
+Never fabricate IP addresses, speeds, locations or connection states.
+
+Dynamic country backgrounds
+
+The connected server card should show an attractive photograph of the selected server's country or city.
+
+Examples:
+
+Germany — Berlin
+
+France — Paris
+
+United Kingdom — London
+
+United States — Washington, D.C.
+
+Japan — Tokyo
+
+Türkiye — Ankara
+
+The user may select a preferred capital-city background or an actual server-city background.
+
+Important:
+
+A capital-city photograph must not imply that the VPN exit server is physically located there.
+
+Show the real server location separately.
+
+Use appropriately licensed or permitted images.
+
+Cache images to reduce network usage.
+
+Provide a fallback illustration when an image cannot load.
+
+Apply a soft blur overlay behind network information.
+
+The interface must look premium and remain readable.
+
+7. SERVER SELECTION
+
+Create a dedicated server selection interface.
+
+Include:
+
+Country list
+
+Circular country flags
+
+Country search
+
+City search
+
+Measured latency
+
+Availability
+
+Favorite servers
+
+Recently used servers
+
+Protocol filtering
+
+Support user-owned and community-provided server configurations.
+
+Never invent server availability or server locations.
+
+Separate:
+
+Official GoatXr infrastructure
+
+User-owned servers
+
+Community-submitted servers
+
+External provider servers
+
+Use clear source labels.
+
+8. FREE PROXY API INTEGRATION
+
+Default API:
+
+https://chillyproxy.com/api/tools/free-proxies?protocol=all&country=ALL
+
+Allow the user to edit the API URL.
+
+Implement a dedicated API service and parser.
+
+Handle:
+
+Plain-text responses
+
+IP:PORT entries
+
+Invalid lines
+
+Duplicate entries
+
+Empty responses
+
+HTTP failures
+
+JSON error responses
+
+Timeouts
+
+Caching
+
+Manual refresh
+
+Do not assume that the API provides:
+
+Country metadata
+
+Latency
+
+Authentication
+
+Verified online status
+
+Resolve missing metadata through a separately configured provider or display Unknown.
+
+Proxy list interface
+
+Display:
+
+Circular country flag when verified
+
+IP address
+
+Port
+
+Protocol
+
+Measured ping
+
+Last test
+
+Status
+
+Test button
+
+Connect button
+
+Favorite button
+
+Clearly distinguish:
+
+Unchecked
+
+Port reachable
+
+Proxy handshake successful
+
+Authentication successful
+
+Tunnel tested successfully
+
+Unavailable
+
+Display a security warning about untrusted public proxies.
+
+9. CUSTOM API SCRAPER AND API MANAGER
+
+Allow users to add their own proxy API endpoints.
+
+Settings:
+
+API name
+
+API URL
+
+Response format
+
+Refresh interval
+
+Protocol filter
+
+Country filter
+
+Enable / Disable
+
+Test API
+
+Save
+
+Edit
+
+Delete
+
+Support:
+
+Plain-text IP:PORT
+
+JSON arrays
+
+JSON objects
+
+Custom JSON field mappings
+
+Automatic format detection
+
+Never assume all APIs use identical formats.
+
+Protect imported data from malformed content.
+
+If remote URLs are fetched directly:
+
+Allow HTTPS by default.
+
+Require explicit consent for insecure HTTP sources.
+
+Validate redirects.
+
+Reject localhost and private-network destinations where appropriate.
+
+Apply connection timeouts and response-size limits.
+
+Never disable TLS certificate validation.
+
+10. WEB SHARE AND PROVIDER INTEGRATIONS
+
+Create a separate Webshare provider integration.
+
+Support:
+
+Official API authentication
+
+API token configuration
+
+Proxy retrieval
+
+Country information
+
+City information
+
+Proxy validity
+
+Credentials
+
+Profile refresh
+
+Multiple profiles
+
+Encrypt tokens using Android Keystore-backed encryption.
+
+Do not request or save the user's provider account password in plain text.
+
+Do not mix Webshare profiles with public free proxy results.
+
+11. SMART APPLICATION FILTERING
+
+Create an App Filter page.
+
+Use Android-supported package APIs.
+
+Display:
+
+Application icon
+
+Application name
+
+Package name
+
+Enabled state
+
+Predefined groups:
+
+Streaming
+
+Social Media
+
+Messaging
+
+Gaming
+
+Browser
+
+Custom Applications
+
+Allow selecting installed applications such as:
+
+Netflix
+
+Instagram
+
+Telegram
+
+YouTube
+
+Other installed applications
+
+Support two routing modes:
+
+Selected apps use the VPN.
+
+Selected apps bypass the VPN.
+
+Apply changes by rebuilding routing rules where necessary.
+
+Respect Android package visibility and Play Store policies.
+
+Do not promise regional restriction bypasses.
+
+12. DNS CONFIGURATION
+
+Create DNS Management.
+
+Cloudflare
+
+1.1.1.1
+
+1.0.0.1
+
+Google DNS
+
+8.8.8.8
+
+8.8.4.4
+
+OpenDNS
+
+208.67.222.222
+
+208.67.220.220
+
+Manual
+
+Primary DNS
+
+Secondary DNS
+
+Features:
+
+Preset selection
+
+Custom DNS
+
+Edit
+
+Delete
+
+Enable / Disable
+
+Connection validation
+
+Integrate DNS into the actual VPN tunnel.
+
+Distinguish ordinary DNS resolver selection from encrypted DNS such as DoH and DoT.
+
+Implement DNS leak protection where technically supported.
+
+13. GOOGLE DRIVE BACKUP AND SYNCHRONIZATION
+
+Create Backup & Sync.
+
+Features:
+
+Google Drive authentication
+
+Profile backup
+
+Profile restoration
+
+Settings synchronization
+
+Last backup date
+
+Manual backup
+
+Automatic backup preference
+
+Restore confirmation
+
+Encrypt sensitive profiles before uploading.
+
+Never upload unprotected VPN passwords, API tokens or MTProto secrets.
+
+14. VIP MEMBERSHIP AND MONETIZATION
+
+GoatXr must remain completely advertisement-free.
+
+Free membership
+
+Guest account
+
+Google login
+
+Manual proxy configuration
+
+Manual VPN configuration
+
+Basic protocol support
+
+Basic DNS
+
+Proxy imports
+
+MTProto profile management
+
+Community browsing
+
+Basic application filtering
+
+VIP membership
+
+VIP should offer optional convenience and customization features:
+
+Advanced backup synchronization
+
+Additional customization options
+
+Enhanced profile organization
+
+Advanced sorting and management tools
+
+Additional optional cloud features
+
+Do not lock essential protocol functionality, manual configuration, user-owned servers or basic connectivity behind VIP.
+
+Implement Google Play Billing if subscriptions are introduced.
+
+Do not invent billing results or entitlements.
+
+No ads, sponsored proxy placements or paid advertisements.
+
+15. APPEARANCE CUSTOMIZATION
+
+Available themes:
+
+iOS
+
+Material UI
+
+GlassAero
+
+Metro UI
+
+Frutiger Aero
+
+Provide distinct visual implementations.
+
+Additional options:
+
+Light mode
+
+Dark mode
+
+Accent color
+
+Animation preferences
+
+Blur intensity
+
+Interface density
+
+Persist user preferences.
+
+16. APPLICATION ICON CUSTOMIZATION
+
+Allow users to select original GoatXr launcher icons.
+
+Include:
+
+Original GoatXr
+
+Minimal Goat
+
+Neon Goat
+
+Dark Premium
+
+VIP Edition
+
+Use Android-compatible activity aliases and launcher assets.
+
+Handle switching correctly.
+
+17. ANDROID VPN SERVICE ARCHITECTURE
+
+Critical requirement.
+
+Implement a real Android VPN service using Android VpnService.
+
+Requirements:
+
+VpnService.prepare()
+
+Permission flow
+
+VPN interface creation
+
+TUN packet handling
+
+Actual tunnel establishment
+
+IPv4 and IPv6 routing
+
+DNS integration
+
+Foreground notification
+
+Connection lifecycle
+
+Graceful disconnection
+
+Network change handling
+
+VPN permission revocation
+
+Failure recovery
+
+Leak protection
+
+Use maintained protocol engines and official Android integrations.
+
+Do not invent cryptographic implementations.
+
+Do not mark a connection CONNECTED simply because a local TUN interface exists.
+
+Verify remote tunnel establishment and usable connectivity.
+
+When an engine or configuration is unavailable, show a clear unsupported or not-configured state.
+
+Follow the Android VpnService lifecycle and protect tunnel sockets from being routed back into the VPN itself.
+
+18. ADVANCED PROFILE IMPORT AND EXPORT CENTER
+
+Create a dedicated page:
+
+Import & Export Center
+
+This feature is extremely important.
+
+Users should be able to import configuration files and proxy lists they find on GitHub and other public platforms.
+
+Support the following inputs:
+
+A. Text file imports
+
+.txt
+
+.conf
+
+.json
+
+.ovpn
+
+.yaml where supported
+
+Supported URI lists
+
+Use Android Storage Access Framework and the system file picker.
+
+Allow users to select a local file without requiring broad storage permissions.
+
+B. GitHub imports
+
+Support importing from:
+
+GitHub raw URLs
+
+Public GitHub repositories through direct raw file links
+
+Other HTTPS-hosted text files
+
+Publicly available configuration files
+
+Important: A GitHub HTML repository page is not automatically a raw proxy list. Detect the page format and explain when the direct raw-file URL is required.
+
+Allow:
+
+Paste URL
+
+Import URL
+
+Preview contents
+
+Select individual entries
+
+Select all valid entries
+
+Remove duplicates
+
+Save selected profiles
+
+Refresh source
+
+Do not automatically trust or activate imported configurations.
+
+C. Supported text formats
+
+Parse common formats where supported:
+
+SOCKS5
+
+socks5://host:port
+
+socks5://user:password@host:port
+
+SOCKS4
+
+socks4://host:port
+
+HTTP
+
+http://host:port
+
+HTTPS
+
+https://host:port
+
+Basic formats
+
+host:port
+
+host:port:user:password
+
+Telegram MTProto
+
+tg://proxy?...
+
+V2Ray-compatible profiles
+
+Supported vless://
+
+Supported vmess://
+
+Supported trojan://
+
+Supported ss://
+
+Only import URI schemes and formats that have a corresponding supported engine or configuration parser.
+
+D. Flexible parser
+
+Implement a robust import engine that:
+
+Detects protocols automatically.
+
+Removes duplicate entries.
+
+Ignores blank lines.
+
+Ignores comments.
+
+Validates addresses and ports.
+
+Identifies malformed credentials.
+
+Detects unsupported protocols.
+
+Preserves source information.
+
+Reports import results.
+
+Present a review screen before saving.
+
+Never silently activate a newly imported profile.
+
+E. Import preview interface
+
+Display:
+
+Detected protocol
+
+IP or hostname
+
+Port
+
+Authentication state
+
+Source URL or filename
+
+Validation state
+
+Import checkbox
+
+Save selected button
+
+Show a final summary:
+
+Total entries
+
+Valid entries
+
+Invalid entries
+
+Duplicates
+
+Unsupported entries
+
+Successfully imported profiles
+
+F. Security rules
+
+Validate imported content before parsing.
+
+Enforce file size limits.
+
+Enforce network timeouts.
+
+Reject malformed URLs.
+
+Do not disable HTTPS certificate validation.
+
+Never execute imported files or code.
+
+Do not treat arbitrary configuration files as trusted.
+
+Encrypt credentials.
+
+Never expose passwords in debug logs.
+
+The user must explicitly approve imported profiles before they are added to the active profile library.
+
+19. COMMUNITY SERVER SHARING AND PUBLIC LIBRARY
+
+Create a new major feature:
+
+GoatXr Community
+
+This should act as an optional community-driven proxy and server configuration library.
+
+Users can discover, import and voluntarily share their own server configurations.
+
+A. Community home
+
+Display categories:
+
+WireGuard
+
+OpenVPN
+
+SOCKS5
+
+SOCKS4
+
+HTTP
+
+HTTPS
+
+MTProto
+
+Shadowsocks
+
+V2Ray-compatible
+
+Other supported profiles
+
+Provide:
+
+Country filtering
+
+Protocol filtering
+
+Search
+
+Recently added
+
+Recently tested
+
+Community favorites
+
+User ratings
+
+Report button
+
+Do not invent community server data.
+
+B. Sharing a server
+
+Allow the user to submit a server profile to the community.
+
+Before sharing, display a dedicated warning page.
+
+Warning title:
+
+COMMUNITY SERVER — USE AT YOUR OWN RISK
+
+Warning message:
+
+"Bu sunucu üçüncü taraf bir kullanıcı tarafından paylaşılmıştır. Sunucunun güvenilirliği, gizlilik politikası, bağlantı güvenliği ve erişilebilirliği GoatXr tarafından garanti edilmez. Bağlantı kurmadan önce sunucunun kaynağını ve güvenilirliğini kontrol edin. Paylaşım ve kullanım kararının sorumluluğu kullanıcıya aittir."
+
+Buttons:
+
+Accept & Continue
+
+Cancel
+
+View Details
+
+Do not make this warning a substitute for security controls.
+
+C. Shared profile information
+
+Allow sharing:
+
+Profile name
+
+Protocol
+
+Server address
+
+Port
+
+Country
+
+City
+
+Short description
+
+Source information
+
+Date added
+
+Last checked date
+
+Optional provider information
+
+Credentials, passwords, private keys and MTProto secrets must be excluded from public submissions by default.
+
+If a profile cannot function without a secret, explain this and require a separate explicit sharing decision before including it.
+
+Show the exact information that will become public before submission.
+
+Never silently publish a local profile.
+
+D. Community profile import
+
+Users can:
+
+View community profiles.
+
+Inspect technical details.
+
+Review source information.
+
+See last verification date.
+
+Report suspicious entries.
+
+Save to favorites.
+
+Import to local profiles.
+
+Test before connecting.
+
+Community profiles must remain unverified until tested.
+
+A port responding to a connection attempt does not mean that the proxy or VPN is functional.
+
+E. Community quality and moderation
+
+Implement:
+
+Duplicate detection
+
+Rate limiting
+
+Abuse reporting
+
+Spam protection
+
+Suspicious entry detection
+
+Moderator review
+
+Profile removal requests
+
+User blocking
+
+Source attribution
+
+Keep the community directory separate from the user's local profile storage.
+
+Do not share the user's IP address, Google account identity, device details or private profile data with other users.
+
+Use opt-in consent for public contributions.
+
+F. Important community backend architecture
+
+If a shared community library is implemented, create a secure backend API.
+
+Potential architecture:
+
+Firebase Authentication
+
+Firestore or an appropriately selected database
+
+Cloud Functions or an appropriate backend service
+
+Server-side validation
+
+Moderation metadata
+
+Submission timestamps
+
+Report records
+
+Rate limiting
+
+Do not store sensitive connection secrets in public database documents.
+
+Allow guest users to browse community profiles where possible.
+
+Require authentication only for actions that genuinely need an identifiable account, such as publishing or moderating.
+
+20. DATABASE AND DATA MODELS
+
+Create persistent models:
+
+UserAccount
+
+VpnProfile
+
+ProxyProfile
+
+MTProtoProfile
+
+ApiSource
+
+WebshareAccount
+
+ServerLocation
+
+DnsConfiguration
+
+ApplicationFilter
+
+FavoriteServer
+
+ThemeConfiguration
+
+BackupMetadata
+
+VipSubscription
+
+ImportedFile
+
+ImportHistory
+
+CommunityProfile
+
+CommunitySubmission
+
+CommunityReport
+
+CommunityFavorite
+
+Use Room for local persistence and DataStore for preferences.
+
+Protect credentials with Android Keystore-backed encryption.
+
+Never store secrets in plaintext logs.
+
+Separate public profile metadata from private profile credentials.
+
+21. NAVIGATION STRUCTURE
+
+Create a polished bottom navigation system.
+
+Main tabs:
+
+Home
+
+Locations
+
+Proxy
+
+Protocols
+
+Settings
+
+Within Proxy, provide dedicated internal tabs:
+
+Free Proxy
+
+Manual Profiles
+
+Telegram MTProto
+
+Webshare
+
+Import & Export
+
+GoatXr Community
+
+Within Protocols:
+
+VPN Engines
+
+Proxy Types
+
+Transport
+
+Legacy
+
+Settings:
+
+Account
+
+VIP
+
+DNS
+
+App Filter
+
+API Manager
+
+Webshare
+
+Backup & Sync
+
+Appearance
+
+App Icon
+
+Security & Privacy
+
+About GoatXr
+
+Keep navigation organized without overcrowding the main dashboard.
+
+22. SECURITY, PRIVACY AND TRUST
+
+GoatXr must provide transparent security information.
+
+Create a Security & Privacy page.
+
+Include:
+
+Encryption status
+
+Current connection information
+
+Selected server origin
+
+DNS configuration
+
+Profile permissions
+
+Data storage information
+
+Backup privacy information
+
+Clear connection history
+
+Clear local proxy cache
+
+Delete user account
+
+Display clear warnings for unknown third-party servers.
+
+Do not claim that every proxy is encrypted.
+
+Do not claim that a proxy provides the same protection as a verified VPN tunnel.
+
+Never collect unnecessary personal information.
+
+Do not sell user information.
+
+Provide a privacy policy and a clear explanation of what information is processed by each optional external integration.
+
+23. QUALITY ASSURANCE AND ACCEPTANCE CRITERIA
+
+The application must have:
+
+Working navigation
+
+Working guest authentication
+
+Working Google authentication
+
+Local data persistence
+
+Functional theme selection
+
+Working proxy API integration
+
+Custom API manager
+
+Manual HTTP and HTTPS profiles
+
+Manual SOCKS4 and SOCKS5 profiles
+
+Telegram MTProto profile management
+
+Telegram URI handling
+
+GitHub raw text imports
+
+Local TXT imports
+
+JSON configuration imports
+
+Duplicate detection
+
+Import preview
+
+Real proxy testing
+
+Community browsing
+
+Secure community submissions
+
+Warning and consent screens
+
+Real VPN engine integration
+
+Correct per-app routing
+
+Correct DNS configuration
+
+Google Drive backup
+
+Secure credential storage
+
+Correct error states
+
+Loading states
+
+Empty states
+
+Permission handling
+
+Network reconnection
+
+Responsive layouts
+
+Run compilation checks and tests.
+
+Fix:
+
+Broken imports
+
+Missing dependencies
+
+Unresolved symbols
+
+Invalid navigation
+
+Broken buttons
+
+API parsing errors
+
+Database errors
+
+Connection lifecycle failures
+
+Use real test configurations whenever available.
+
+Do not claim a feature is production-ready when it is still a prototype.
+
+24. DEVELOPMENT EXECUTION STRATEGY
+
+Build in properly separated implementation stages.
+
+Stage 1 — Foundation
+
+GoatXr visual identity
+
+Main navigation
+
+All screen layouts
+
+Guest mode
+
+Google login
+
+Local database
+
+Theme system
+
+Profile management
+
+Stage 2 — Proxy infrastructure
+
+ChillyProxy API
+
+Custom API management
+
+HTTP profiles
+
+HTTPS profiles
+
+SOCKS4 profiles
+
+SOCKS5 profiles
+
+Webshare integration
+
+Proxy testing
+
+Stage 3 — Import and Telegram
+
+Local TXT imports
+
+GitHub raw imports
+
+URI parser
+
+JSON parser
+
+Import preview
+
+MTProto profile management
+
+Telegram deep linking
+
+Secure import/export
+
+Stage 4 — Community infrastructure
+
+Community library
+
+Submission form
+
+Community warning screen
+
+Profile import
+
+Reports
+
+Moderation
+
+Community backend
+
+Stage 5 — VPN engines
+
+Android VpnService
+
+WireGuard
+
+OpenVPN
+
+Actual tunnel verification
+
+DNS
+
+Application filtering
+
+Stage 6 — Advanced engines
+
+Outline
+
+Shadowsocks
+
+V2Ray-compatible engines
+
+Proxy-to-TUN routing
+
+Additional transport support
+
+Stage 7 — Finalization
+
+Google Drive backup
+
+VIP membership
+
+Launcher icons
+
+Privacy and security screens
+
+Performance optimization
+
+Device testing
+
+Release preparation
+
+Do not stop after generating the UI.
+
+Generate the actual Android project, source files, dependencies, database structures and networking architecture.
+
+If a service requires external credentials, API keys, a backend deployment or a real server configuration, clearly identify what must be configured.
+
+If an integration cannot be completed or verified, mark it as unavailable rather than pretending it works.
+
+25. FINAL PRODUCT OBJECTIVE
+
+Create GoatXr as a premium, advertisement-free, community-oriented Android VPN and Proxy platform.
+
+The application must combine:
+
+Real VPN connectivity
+
+Manual proxy management
+
+Free proxy API integration
+
+GitHub and TXT configuration imports
+
+Telegram MTProto management
+
+Community server sharing
+
+Custom server profiles
+
+Application filtering
+
+DNS management
+
+Google Drive backup
+
+Premium visual customization
+
+The final application should feel like a polished commercial Android product while respecting the user's freedom to configure their own network.
+
+BRAND PHILOSOPHY
+
+GOATXR
+
+Your Network. Your Rules.
+
+No Ads. No Forced Subscriptions. Your Freedom.
+
+Bağlan. Özgürleş. Kontrol sende.
+

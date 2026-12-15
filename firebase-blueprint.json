@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated GoatXr account metadata scoped strictly to the owning user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "syncEnabled": { "type": "boolean", "description": "Optional cloud profile sync preference" },
+        "vipStatus": { "type": "string", "enum": ["FREE", "VIP"], "description": "Membership tier" },
+        "role": { "type": "string", "enum": ["USER", "ADMIN"], "description": "Server-assigned role" },
+        "preferredLanguage": { "type": "string", "description": "Selected ISO language code" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "syncEnabled", "vipStatus", "createdAt", "updatedAt"]
+    },
+    "SyncedProfile": {
+      "title": "SyncedProfile",
+      "description": "Non-secret synchronized proxy or VPN profile metadata stored under a user document.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "protocol": { "type": "string" },
+        "host": { "type": "string" },
+        "port": { "type": "integer" },
+        "countryCode": { "type": "string" },
+        "countryName": { "type": "string" },
+        "city": { "type": "string" },
+        "favorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "protocol", "host", "port", "favorite", "createdAt", "updatedAt"]
+    },
+    "EncryptedBackup": {
+      "title": "EncryptedBackup",
+      "description": "Client-side encrypted backup payload stored in user private subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "encryptedPayload": { "type": "string" },
+        "profileCount": { "type": "integer" },
+        "checksum": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "encryptedPayload", "profileCount", "checksum", "appVersion", "createdAt", "updatedAt"]
+    },
+    "CommunityProfile": {
+      "title": "CommunityProfile",
+      "description": "Public community-shared server metadata (secrets excluded by default).",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "name": { "type": "string" },
+        "protocol": { "type": "string" },
+        "host": { "type": "string" },
+        "port": { "type": "integer" },
+        "countryCode": { "type": "string" },
+        "countryName": { "type": "string" },
+        "city": { "type": "string" },
+        "description": { "type": "string" },
+        "sourceInfo": { "type": "string" },
+        "providerInfo": { "type": "string" },
+        "moderationStatus": { "type": "string", "enum": ["APPROVED", "PENDING_REVIEW", "REMOVED"] },
+        "lastTestStatus": { "type": "string" },
+        "ratingSum": { "type": "integer" },
+        "ratingCount": { "type": "integer" },
+        "reportCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "name", "protocol", "host", "port", "countryCode", "countryName", "city", "description", "sourceInfo", "moderationStatus", "lastTestStatus", "ratingSum", "ratingCount", "reportCount", "createdAt", "updatedAt"]
+    },
+    "SellerProfile": {
+      "title": "SellerProfile",
+      "description": "Marketplace seller reputation, payout onboarding status, and verified earnings ledger.",
+      "type": "object",
+      "properties": {
+        "sellerId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "bio": { "type": "string" },
+        "ratingSum": { "type": "integer" },
+        "ratingCount": { "type": "integer" },
+        "completedSales": { "type": "integer" },
+        "totalRevenueCents": { "type": "integer" },
+        "pendingBalanceCents": { "type": "integer" },
+        "availableBalanceCents": { "type": "integer" },
+        "stripeConnectStatus": { "type": "string" },
+        "paypalMerchantStatus": { "type": "string" },
+        "verifiedSeller": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sellerId", "displayName", "createdAt", "updatedAt"]
+    },
+    "MarketplaceListing": {
+      "title": "MarketplaceListing",
+      "description": "Public Marketplace listing catalog metadata (never contains passwords, keys, or MTProto secrets).",
+      "type": "object",
+      "properties": {
+        "sellerId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "protocol": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "countryName": { "type": "string" },
+        "city": { "type": "string" },
+        "priceCents": { "type": "integer" },
+        "currency": { "type": "string" },
+        "isFree": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "moderationStatus": { "type": "string", "enum": ["APPROVED", "PENDING_REVIEW", "REMOVED"] },
+        "endpointHash": { "type": "string" },
+        "verifiedEndpoint": { "type": "boolean" },
+        "ownershipAttested": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sellerId", "sellerName", "title", "description", "category", "protocol", "countryCode", "countryName", "city", "priceCents", "currency", "isFree", "active", "moderationStatus", "endpointHash", "verifiedEndpoint", "ownershipAttested", "createdAt", "updatedAt"]
+    },
+    "EncryptedListingSecret": {
+      "title": "EncryptedListingSecret",
+      "description": "Strictly gated encrypted profile secret only unlocked to seller or verified paid buyer.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "protocol": { "type": "string" },
+        "encryptedConfigPayload": { "type": "string" },
+        "checksum": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "sellerId", "protocol", "encryptedConfigPayload", "checksum", "createdAt", "updatedAt"]
+    },
+    "MarketplacePurchase": {
+      "title": "MarketplacePurchase",
+      "description": "Order & delivery record decoupling checkout payment state from encrypted profile delivery.",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "listingId": { "type": "string" },
+        "amountCents": { "type": "integer" },
+        "paymentProvider": { "type": "string", "enum": ["FREE", "STRIPE", "PAYPAL"] },
+        "paymentStatus": { "type": "string", "enum": ["PENDING", "PAID", "FAILED", "CANCELED", "REFUNDED", "DISPUTED"] },
+        "deliveryStatus": { "type": "string", "enum": ["LOCKED", "DELIVERED", "REVOKED"] },
+        "idempotencyKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerId", "sellerId", "listingId", "amountCents", "paymentProvider", "paymentStatus", "deliveryStatus", "idempotencyKey", "createdAt", "updatedAt"]
+    },
+    "GeoAccessPolicy": {
+      "title": "GeoAccessPolicy",
+      "description": "Backend-managed regional blocking rules and platform fee settings.",
+      "type": "object",
+      "properties": {
+        "blockedAccessCountries": { "type": "array", "items": { "type": "string" } },
+        "blockedExitCountries": { "type": "array", "items": { "type": "string" } },
+        "platformFeeBps": { "type": "integer" },
+        "stripeConfigured": { "type": "boolean" },
+        "paypalConfigured": { "type": "boolean" },
+        "supportedLanguages": { "type": "array", "items": { "type": "string" } },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserAccount" }, "description": "Private user account document." },
+    "/users/{userId}/profiles/{profileId}": { "schema": { "$ref": "#/entities/SyncedProfile" }, "description": "User-owned synchronized profile metadata." },
+    "/users/{userId}/backups/{backupId}": { "schema": { "$ref": "#/entities/EncryptedBackup" }, "description": "Encrypted backup snapshots." },
+    "/community_profiles/{profileId}": { "schema": { "$ref": "#/entities/CommunityProfile" }, "description": "Public GoatXr Community server directory." },
+    "/seller_profiles/{sellerId}": { "schema": { "$ref": "#/entities/SellerProfile" }, "description": "Marketplace seller stats & payout status." },
+    "/marketplace_listings/{listingId}": { "schema": { "$ref": "#/entities/MarketplaceListing" }, "description": "Marketplace catalog metadata." },
+    "/encrypted_listing_secrets/{listingId}": { "schema": { "$ref": "#/entities/EncryptedListingSecret" }, "description": "Encrypted secrets unlocked only after verified purchase." },
+    "/marketplace_purchases/{purchaseId}": { "schema": { "$ref": "#/entities/MarketplacePurchase" }, "description": "Purchase orders & delivery state." },
+    "/geo_access_policy/{policyId}": { "schema": { "$ref": "#/entities/GeoAccessPolicy" }, "description": "Admin-managed country access & fee policy." }
+  }
+}

@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">GoatXr</string>
+    <string name="vpn_notification_channel_name">GoatXr VPN Tunnel</string>
+    <string name="vpn_notification_channel_desc">Displays active VPN tunnel status and live connection controls</string>
+    <string name="community_warning_title">COMMUNITY SERVER — USE AT YOUR OWN RISK</string>
+    <string name="community_warning_body">Bu sunucu üçüncü taraf bir kullanıcı tarafından paylaşılmıştır. Sunucunun güvenilirliği, gizlilik politikası, bağlantı güvenliği ve erişilebilirliği GoatXr tarafından garanti edilmez. Bağlantı kurmadan önce sunucunun kaynağını ve güvenilirliğini kontrol edin. Paylaşım ve kullanım kararının sorumluluğu kullanıcıya aittir.</string>
+    <string name="brand_philosophy">Your Network. Your Rules. No Ads. No Forced Subscriptions. Your Freedom.\nBağlan. Özgürleş. Kontrol sende.</string>
+</resources>
