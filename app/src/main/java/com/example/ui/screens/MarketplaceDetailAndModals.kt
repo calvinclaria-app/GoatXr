@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.model.MarketplaceCategory
 import com.example.data.model.MarketplaceListingDoc
 import com.example.data.model.MarketplacePurchaseDoc
@@ -54,6 +55,7 @@ import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CyanElectric
 import com.example.ui.theme.EmeraldSafe
+import com.example.util.GuestModeUiCopy
 import com.google.firebase.auth.FirebaseUser
 
 @Composable
@@ -167,8 +169,14 @@ fun MarketplaceListingDetailDialog(
         },
         confirmButton = {
             if (currentUser == null) {
-                Button(onClick = onSignInGoogle) {
-                    Text(strings.settingsSignInGoogle)
+                if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                    Button(onClick = onSignInGoogle) {
+                        Text(strings.settingsSignInGoogle)
+                    }
+                } else {
+                    OutlinedButton(onClick = {}, enabled = false) {
+                        Text(GuestModeUiCopy.signInDisabledButtonLabel(language))
+                    }
                 }
             } else if (listing.isFree || listing.priceCents == 0L) {
                 Button(

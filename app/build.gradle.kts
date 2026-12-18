@@ -19,6 +19,7 @@ android {
     targetSdk = 36
     versionCode = 51
     versionName = "8.1"
+    buildConfigField("boolean", "GOOGLE_SIGN_IN_ENABLED", "false")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -6,7 +6,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.example.R
+import com.example.BuildConfig
 import com.example.data.local.BackupMetadataEntity
 import com.example.data.local.DnsConfigurationEntity
 import com.example.data.local.GoatXrDatabase
@@ -19,9 +19,8 @@ import com.example.data.model.OperationType
 import com.example.data.model.handleFirestoreError
 import com.example.data.remote.ProxyApiScraperService
 import com.example.security.KeystoreCryptoManager
-import com.google.firebase.Firebase
+import com.example.util.FirebaseAvailability
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -36,10 +35,8 @@ class BackupRepository(
     private val context: Context,
     private val database: GoatXrDatabase,
     private val prefsRepo: PreferencesRepository,
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        context.applicationContext.getString(R.string.firestore_database_id)
-    ),
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore? = FirebaseAvailability.safeFirestore(context),
+    private val auth: FirebaseAuth? = FirebaseAvailability.safeAuth(context)
 ) {
     /**
      * Builds an AES-256-GCM encrypted backup envelope containing all local profiles, MTProto, and DNS configs.
@@ -242,6 +239,11 @@ class BackupRepository(
     }
 
     suspend fun uploadEncryptedCloudBackup(): Result<Int> {
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || auth == null || db == null) {
+            return Result.failure(
+                IllegalStateException("Cloud backup is disabled in Guest Mode. Use local encrypted .gxbackup export instead.")
+            )
+        }
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Sign in with Google for encrypted Cloud Sync backup."))
         val docPath = "users/$uid/backups/latest_backup"
@@ -292,6 +294,11 @@ class BackupRepository(
     }
 
     suspend fun restoreFromEncryptedCloudBackup(): Result<Int> {
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || auth == null || db == null) {
+            return Result.failure(
+                IllegalStateException("Cloud restore is disabled in Guest Mode. Use local encrypted .gxbackup import instead.")
+            )
+        }
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Sign in with Google to restore cloud backup."))
         val docPath = "users/$uid/backups/latest_backup"
@@ -353,8 +360,10 @@ class BackupSyncWorker(
             )
         }
 
-        // Upload encrypted cloud backup if signed in
-        if (Firebase.auth.currentUser != null) {
+        // Upload encrypted cloud backup only when cloud auth & sync are active
+        if (FirebaseAvailability.isCloudAuthAndSyncAvailable(applicationContext) &&
+            FirebaseAvailability.safeAuth(applicationContext)?.currentUser != null
+        ) {
             BackupRepository(applicationContext, db, prefs).uploadEncryptedCloudBackup()
         }
         return Result.success()

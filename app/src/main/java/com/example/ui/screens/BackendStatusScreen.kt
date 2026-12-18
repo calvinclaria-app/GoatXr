@@ -44,6 +44,8 @@ import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.CyanElectric
 import com.example.ui.theme.EmeraldSafe
 import com.example.ui.theme.MonoMetricStyle
+import com.example.util.FirebaseAvailability
+import com.example.util.GuestModeUiCopy
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
@@ -76,11 +78,30 @@ fun BackendStatusScreen(
 
     suspend fun inspectStatus() {
         isRefreshing = true
-        val app = runCatching { FirebaseApp.getInstance() }.getOrNull()
-        val projectId = app?.options?.projectId.orEmpty()
-        val senderId = app?.options?.gcmSenderId.orEmpty()
         val backendUrl = BuildConfig.GOATXR_BACKEND_URL.trim()
         val backendConfigured = backendUrl.startsWith("https://", true) || backendUrl.startsWith("http://", true)
+
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+            snapshot = BackendAuditSnapshot(
+                firebaseInitialized = false,
+                projectId = "",
+                gcmSenderId = "",
+                packageName = context.packageName,
+                firestoreReachable = false,
+                firestoreNote = GuestModeUiCopy.backendDisabledNote(language),
+                optionalBackendConfigured = backendConfigured
+            )
+            isRefreshing = false
+            return
+        }
+
+        val app = if (FirebaseAvailability.isFirebaseAppAvailable(context)) {
+            runCatching { FirebaseApp.getInstance() }.getOrNull()
+        } else {
+            null
+        }
+        val projectId = app?.options?.projectId.orEmpty()
+        val senderId = app?.options?.gcmSenderId.orEmpty()
 
         var firestoreOk: Boolean? = null
         var firestoreNote = ""
@@ -151,7 +172,11 @@ fun BackendStatusScreen(
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 StatusRow(
                     label = strings.v81.backendGoogleServicesLabel,
-                    badge = if (snapshot.firebaseInitialized) "MATCHED (${snapshot.projectId})" else "NOT INITIALIZED",
+                    badge = when {
+                        !BuildConfig.GOOGLE_SIGN_IN_ENABLED -> "GUEST MODE"
+                        snapshot.firebaseInitialized -> "MATCHED (${snapshot.projectId})"
+                        else -> "NOT INITIALIZED"
+                    },
                     badgeColor = if (snapshot.firebaseInitialized) EmeraldSafe else AmberWarn,
                     detail = "package=${snapshot.packageName}"
                 )
@@ -165,15 +190,17 @@ fun BackendStatusScreen(
                 Spacer(Modifier.height(10.dp))
                 StatusRow(
                     label = strings.v81.backendFirestoreLabel,
-                    badge = when (snapshot.firestoreReachable) {
-                        true -> "CONNECTED"
-                        false -> "OFFLINE / RESTRICTED"
-                        null -> strings.loading
+                    badge = when {
+                        !BuildConfig.GOOGLE_SIGN_IN_ENABLED -> "DISABLED (GUEST)"
+                        snapshot.firestoreReachable == true -> "CONNECTED"
+                        snapshot.firestoreReachable == false -> "OFFLINE / RESTRICTED"
+                        else -> strings.loading
                     },
-                    badgeColor = when (snapshot.firestoreReachable) {
-                        true -> EmeraldSafe
-                        false -> AmberWarn
-                        null -> CyanElectric
+                    badgeColor = when {
+                        !BuildConfig.GOOGLE_SIGN_IN_ENABLED -> AmberWarn
+                        snapshot.firestoreReachable == true -> EmeraldSafe
+                        snapshot.firestoreReachable == false -> AmberWarn
+                        else -> CyanElectric
                     },
                     detail = "${snapshot.firestoreNote} • Local backup entries: $backupCount"
                 )

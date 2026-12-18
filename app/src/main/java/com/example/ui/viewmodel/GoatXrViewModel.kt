@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.GoatXrApplication
 import com.example.data.local.ApiSourceEntity
 import com.example.data.local.AppConvertPreferenceEntity
@@ -68,6 +69,8 @@ import com.example.i18n.GoatStringsRegistry
 import com.example.security.KeystoreCryptoManager
 import com.example.ui.theme.ThemeConfiguration
 import com.example.util.DevicePackageHelper
+import com.example.util.FirebaseAvailability
+import com.example.util.GuestModeUiCopy
 import com.example.util.HallOfFameShareCardGenerator
 import com.example.util.ShareCardAspect
 import com.example.vpn.GoatXrVpnService
@@ -111,19 +114,28 @@ class GoatXrViewModel @JvmOverloads constructor(
     private val app = application as GoatXrApplication
     private val db = app.database
     private val prefsRepo = app.preferencesRepository
-    private val authRepo = AuthRepository(application, db.proxyProfileDao())
-    private val communityRepo = CommunityRepository(application)
+    private val isCloudFeatureEnabled: Boolean
+        get() = FirebaseAvailability.isCloudAuthAndSyncAvailable(app)
+
+    private val authRepo: AuthRepository? by lazy {
+        if (isCloudFeatureEnabled) AuthRepository(app, db.proxyProfileDao()) else null
+    }
+    private val communityRepo: CommunityRepository? by lazy {
+        if (isCloudFeatureEnabled) CommunityRepository(app) else null
+    }
     private val backupRepo = BackupRepository(application, db, prefsRepo)
     private val geoService = GeoAccessService(application)
     private val paymentGateway = PaymentGatewayClient()
-    private val marketplaceRepo = MarketplaceRepository(application, db, paymentClient = paymentGateway)
+    private val marketplaceRepo: MarketplaceRepository? by lazy {
+        if (isCloudFeatureEnabled) MarketplaceRepository(app, db, paymentClient = paymentGateway) else null
+    }
     private val proxyProviderRepo = ProxyProviderRepository()
     private val scraper = ProxyApiScraperService(proxyProviderRepo)
     private val webshareService = WebshareService()
     private val fileCenterRepo = FileCenterRepository(application, db)
     private val hallOfFameRepo = app.hallOfFameRepository
 
-    val currentUser: StateFlow<FirebaseUser?> = authRepo.observeAuthUser()
+    val currentUser: StateFlow<FirebaseUser?> = (authRepo?.observeAuthUser() ?: flowOf(null))
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val preferences: StateFlow<UserPreferencesSnapshot> = prefsRepo.preferencesFlow
@@ -185,10 +197,11 @@ class GoatXrViewModel @JvmOverloads constructor(
 
     val communityState: StateFlow<CommunityUiState> = currentUser
         .flatMapLatest { user ->
-            if (user == null) {
+            val repo = communityRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) {
                 flowOf(CommunityUiState.GuestLocked)
             } else {
-                communityRepo.observeApprovedProfiles()
+                repo.observeApprovedProfiles()
                     .map<List<CommunityProfileDoc>, CommunityUiState> { CommunityUiState.Success(it) }
                     .catch { error ->
                         val firestoreError = generateSequence(error) { it.cause }
@@ -204,8 +217,9 @@ class GoatXrViewModel @JvmOverloads constructor(
 
     val communityFavoriteIds: StateFlow<Set<String>> = currentUser
         .flatMapLatest { user ->
-            if (user == null) flowOf(emptySet())
-            else communityRepo.observeUserFavorites(user.uid)
+            val repo = communityRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) flowOf(emptySet())
+            else repo.observeUserFavorites(user.uid)
                 .map { docs -> docs.map { it.profileId }.toSet() }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -236,79 +250,104 @@ class GoatXrViewModel @JvmOverloads constructor(
     private val _geoDecision = MutableStateFlow<GeoPolicyDecision>(GeoPolicyDecision.Checking)
     val geoDecision: StateFlow<GeoPolicyDecision> = _geoDecision.asStateFlow()
 
-    val publicListings: StateFlow<List<MarketplaceListingDoc>> = marketplaceRepo.observePublicListings()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val publicListings: StateFlow<List<MarketplaceListingDoc>> =
+        (marketplaceRepo?.observePublicListings() ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val featuredSellers: StateFlow<List<SellerProfileDoc>> = marketplaceRepo.observeFeaturedSellers()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val featuredSellers: StateFlow<List<SellerProfileDoc>> =
+        (marketplaceRepo?.observeFeaturedSellers() ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val sellerProfile: StateFlow<SellerProfileDoc?> = currentUser
         .flatMapLatest { user ->
-            if (user == null) flowOf(null) else marketplaceRepo.observeSellerProfile(user.uid)
+            val repo = marketplaceRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) flowOf(null)
+            else repo.observeSellerProfile(user.uid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val sellerListings: StateFlow<List<MarketplaceListingDoc>> = currentUser
         .flatMapLatest { user ->
-            if (user == null) flowOf(emptyList()) else marketplaceRepo.observeSellerListings(user.uid)
+            val repo = marketplaceRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) flowOf(emptyList())
+            else repo.observeSellerListings(user.uid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val buyerPurchases: StateFlow<List<MarketplacePurchaseDoc>> = currentUser
         .flatMapLatest { user ->
-            if (user == null) flowOf(emptyList()) else marketplaceRepo.observeBuyerPurchases(user.uid)
+            val repo = marketplaceRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) flowOf(emptyList())
+            else repo.observeBuyerPurchases(user.uid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val sellerPurchases: StateFlow<List<MarketplacePurchaseDoc>> = currentUser
         .flatMapLatest { user ->
-            if (user == null) flowOf(emptyList()) else marketplaceRepo.observeSellerPurchases(user.uid)
+            val repo = marketplaceRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) flowOf(emptyList())
+            else repo.observeSellerPurchases(user.uid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val sellerPayouts: StateFlow<List<SellerPayoutDoc>> = currentUser
         .flatMapLatest { user ->
-            if (user == null) flowOf(emptyList()) else marketplaceRepo.observeSellerPayouts(user.uid)
+            val repo = marketplaceRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) flowOf(emptyList())
+            else repo.observeSellerPayouts(user.uid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val marketplaceFavorites: StateFlow<Set<String>> = currentUser
         .flatMapLatest { user ->
-            if (user == null) flowOf(emptySet()) else marketplaceRepo.observeFavorites(user.uid)
+            val repo = marketplaceRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) flowOf(emptySet())
+            else repo.observeFavorites(user.uid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val buyerInquiries: StateFlow<List<MarketplaceInquiryDoc>> = currentUser
         .flatMapLatest { user ->
-            if (user == null) flowOf(emptyList()) else marketplaceRepo.observeBuyerInquiries(user.uid)
+            val repo = marketplaceRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) flowOf(emptyList())
+            else repo.observeBuyerInquiries(user.uid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val sellerInquiries: StateFlow<List<MarketplaceInquiryDoc>> = currentUser
         .flatMapLatest { user ->
-            if (user == null) flowOf(emptyList()) else marketplaceRepo.observeSellerInquiries(user.uid)
+            val repo = marketplaceRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) flowOf(emptyList())
+            else repo.observeSellerInquiries(user.uid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val isAdmin: StateFlow<Boolean> = currentUser
-        .flatMapLatest { user -> marketplaceRepo.observeIsAdmin(user?.uid) }
+        .flatMapLatest { user ->
+            val repo = marketplaceRepo
+            if (!isCloudFeatureEnabled || user == null || repo == null) flowOf(false)
+            else repo.observeIsAdmin(user.uid)
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val adminReports: StateFlow<List<MarketplaceReportDoc>> = isAdmin
         .flatMapLatest { admin ->
-            if (admin) marketplaceRepo.observeAdminReports() else flowOf(emptyList())
+            val repo = marketplaceRepo
+            if (isCloudFeatureEnabled && admin && repo != null) repo.observeAdminReports() else flowOf(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val adminListings: StateFlow<List<MarketplaceListingDoc>> = isAdmin
         .flatMapLatest { admin ->
-            if (admin) marketplaceRepo.observeAdminListings() else flowOf(emptyList())
+            val repo = marketplaceRepo
+            if (isCloudFeatureEnabled && admin && repo != null) repo.observeAdminListings() else flowOf(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val auditEvents: StateFlow<List<AuditEventDoc>> = isAdmin
         .flatMapLatest { admin ->
-            if (admin) marketplaceRepo.observeAuditEvents() else flowOf(emptyList())
+            val repo = marketplaceRepo
+            if (isCloudFeatureEnabled && admin && repo != null) repo.observeAuditEvents() else flowOf(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -323,7 +362,7 @@ class GoatXrViewModel @JvmOverloads constructor(
     private var lastManualRefreshAt: Long = 0L
 
     val isPaymentBackendConfigured: Boolean
-        get() = paymentGateway.isBackendConfigured()
+        get() = BuildConfig.GOOGLE_SIGN_IN_ENABLED && paymentGateway.isBackendConfigured()
 
     private fun localizedStrings() = GoatStringsRegistry.resolve(preferences.value.language)
 
@@ -423,6 +462,10 @@ class GoatXrViewModel @JvmOverloads constructor(
         _statusBanner.value = msg
     }
 
+    fun showGuestUnavailableMessage() {
+        _statusBanner.value = GuestModeUiCopy.cloudUnavailableBanner(preferences.value.language)
+    }
+
     fun clearCheckoutRedirect() {
         _pendingCheckoutRedirect.value = null
     }
@@ -431,7 +474,9 @@ class GoatXrViewModel @JvmOverloads constructor(
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
             prefsRepo.setLanguage(language)
-            authRepo.updatePreferredLanguage(language.code)
+            if (isCloudFeatureEnabled) {
+                authRepo?.updatePreferredLanguage(language.code)
+            }
         }
     }
 
@@ -447,6 +492,10 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun submitGeoAppeal(note: String) {
+        if (!isCloudFeatureEnabled) {
+            showGuestUnavailableMessage()
+            return
+        }
         val current = _geoDecision.value
         if (current !is GeoPolicyDecision.Blocked) return
         viewModelScope.launch {
@@ -464,16 +513,23 @@ class GoatXrViewModel @JvmOverloads constructor(
 
     // --- Authentication ---
     fun attemptSilentSignIn(context: Context) {
-        viewModelScope.launch { authRepo.attemptSilentAutoSignIn(context) }
+        val repo = authRepo
+        if (!isCloudFeatureEnabled || repo == null) return
+        viewModelScope.launch { repo.attemptSilentAutoSignIn(context) }
     }
 
     fun signInWithGoogle(context: Context) {
+        val repo = authRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = authRepo.signInWithGoogleInteractive(context)
+            val res = repo.signInWithGoogleInteractive(context)
             _isBusy.value = false
             res.onSuccess { user ->
-                authRepo.updatePreferredLanguage(preferences.value.language.code)
+                repo.updatePreferredLanguage(preferences.value.language.code)
                 refreshGeoPolicy()
                 val label = user.displayName ?: user.email ?: localizedStrings().settingsGoogleLinked
                 _statusBanner.value = String.format(localizedStrings().msgSignedInAsFormat, label)
@@ -486,9 +542,14 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun migrateGuestProfiles() {
+        val repo = authRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = authRepo.migrateGuestProfilesToAccount()
+            val res = repo.migrateGuestProfilesToAccount()
             _isBusy.value = false
             res.onSuccess { count ->
                 _statusBanner.value = String.format(localizedStrings().msgMigratedProfilesFormat, count)
@@ -499,16 +560,26 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun signOut(context: Context) {
+        val repo = authRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            _statusBanner.value = localizedStrings().msgSwitchedToGuest
+            return
+        }
         viewModelScope.launch {
-            authRepo.signOut(context)
+            repo.signOut(context)
             _statusBanner.value = localizedStrings().msgSwitchedToGuest
         }
     }
 
     fun deleteAccount(context: Context) {
+        val repo = authRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = authRepo.deleteAccount(context)
+            val res = repo.deleteAccount(context)
             _isBusy.value = false
             res.onSuccess {
                 _statusBanner.value = localizedStrings().msgAccountDeleted
@@ -1162,9 +1233,14 @@ class GoatXrViewModel @JvmOverloads constructor(
         sourceInfo: String,
         providerInfo: String?
     ) {
+        val repo = communityRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = communityRepo.submitCommunityProfile(
+            val res = repo.submitCommunityProfile(
                 name, protocol, host, port, countryCode, countryName, city, description, sourceInfo, providerInfo
             )
             _isBusy.value = false
@@ -1235,31 +1311,48 @@ class GoatXrViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _testingIds.value = _testingIds.value + doc.id
             val probe = ProxyTester.testTcpEndpoint(doc.host, doc.port.toInt())
-            communityRepo.updateTestStatus(doc.id, probe.status.name)
+            if (isCloudFeatureEnabled) {
+                communityRepo?.updateTestStatus(doc.id, probe.status.name)
+            }
             _testingIds.value = _testingIds.value - doc.id
             _statusBanner.value = "${doc.name}: ${probe.detail}"
         }
     }
 
     fun rateCommunityServer(profileId: String, stars: Int) {
+        val repo = communityRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            communityRepo.rateCommunityProfile(profileId, stars)
+            repo.rateCommunityProfile(profileId, stars)
                 .onSuccess { _statusBanner.value = String.format(localizedStrings().msgRatedFormat, stars) }
                 .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun reportCommunityServer(profileId: String, reason: String, details: String, currentReports: Long) {
+        val repo = communityRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            communityRepo.reportCommunityProfile(profileId, reason, details, currentReports)
+            repo.reportCommunityProfile(profileId, reason, details, currentReports)
                 .onSuccess { _statusBanner.value = localizedStrings().msgReportSubmitted }
                 .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun toggleCommunityFavorite(profileId: String, currentlyFav: Boolean) {
+        val repo = communityRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            communityRepo.toggleFavorite(profileId, currentlyFav)
+            repo.toggleFavorite(profileId, currentlyFav)
         }
     }
 
@@ -1417,6 +1510,10 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun uploadCloudBackup() {
+        if (!isCloudFeatureEnabled) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val res = backupRepo.uploadEncryptedCloudBackup()
@@ -1430,6 +1527,10 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun restoreCloudBackup() {
+        if (!isCloudFeatureEnabled) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val res = backupRepo.restoreFromEncryptedCloudBackup()
@@ -1474,9 +1575,14 @@ class GoatXrViewModel @JvmOverloads constructor(
         secretConfigRaw: String,
         vpsSpecs: VpsSpecInput? = null
     ) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = marketplaceRepo.createOrUpdateListing(
+            val res = repo.createOrUpdateListing(
                 existingId, title, description, category, protocol,
                 countryCode, countryName, city, priceCents, currency,
                 isFree, active, ownershipAttested, secretConfigRaw, vpsSpecs
@@ -1491,9 +1597,14 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun sendMarketplaceInquiry(listing: MarketplaceListingDoc, subject: String, message: String) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = marketplaceRepo.sendMarketplaceInquiry(listing, subject, message)
+            val res = repo.sendMarketplaceInquiry(listing, subject, message)
             _isBusy.value = false
             res.onSuccess {
                 _statusBanner.value = "${localizedStrings().mktSendInquiryBtn}: OK"
@@ -1504,9 +1615,14 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun replyMarketplaceInquiry(inquiry: MarketplaceInquiryDoc, replyText: String, closeInquiry: Boolean) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = marketplaceRepo.replyMarketplaceInquiry(inquiry, replyText, closeInquiry)
+            val res = repo.replyMarketplaceInquiry(inquiry, replyText, closeInquiry)
             _isBusy.value = false
             res.onSuccess {
                 _statusBanner.value = "${localizedStrings().mktInquiriesTitle}: OK"
@@ -1517,35 +1633,55 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun toggleListingActive(listing: MarketplaceListingDoc) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            marketplaceRepo.toggleListingActive(listing)
+            repo.toggleListingActive(listing)
                 .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun deleteMarketplaceListing(listingId: String) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            marketplaceRepo.deleteListing(listingId)
+            repo.deleteListing(listingId)
                 .onSuccess { _statusBanner.value = localizedStrings().msgListingDeleted }
                 .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun toggleMarketplaceFavorite(listingId: String, currentlyFav: Boolean) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            marketplaceRepo.toggleFavorite(listingId, currentlyFav)
+            repo.toggleFavorite(listingId, currentlyFav)
                 .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun purchaseMarketplaceListing(listing: MarketplaceListingDoc, provider: PaymentProvider) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val feeBps = when (val geo = _geoDecision.value) {
                 is GeoPolicyDecision.Allowed -> geo.policy.platformFeeBps
                 else -> 1000
             }
-            val res = marketplaceRepo.initiatePurchase(listing, provider, feeBps)
+            val res = repo.initiatePurchase(listing, provider, feeBps)
             _isBusy.value = false
             res.onSuccess { checkout ->
                 if (listing.isFree || listing.priceCents == 0L) {
@@ -1560,9 +1696,14 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun deliverPurchasedProfile(purchase: MarketplacePurchaseDoc) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = marketplaceRepo.deliverPurchasedProfileToLocal(purchase)
+            val res = repo.deliverPurchasedProfileToLocal(purchase)
             _isBusy.value = false
             res.onSuccess { count ->
                 _statusBanner.value = String.format(localizedStrings().msgImportedProfilesFormat, count)
@@ -1573,44 +1714,69 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun requestRefundOrDispute(purchaseId: String, reason: String) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            marketplaceRepo.requestRefundOrDispute(purchaseId, reason)
+            repo.requestRefundOrDispute(purchaseId, reason)
                 .onSuccess { _statusBanner.value = localizedStrings().msgDisputeLogged }
                 .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun submitMarketplaceReview(purchase: MarketplacePurchaseDoc, stars: Int, comment: String) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            marketplaceRepo.submitSellerReview(purchase, stars, comment)
+            repo.submitSellerReview(purchase, stars, comment)
                 .onSuccess { _statusBanner.value = localizedStrings().msgReviewSubmitted }
                 .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun reportMarketplaceListing(listing: MarketplaceListingDoc, reason: String, details: String) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            marketplaceRepo.reportListing(listing, reason, details)
+            repo.reportListing(listing, reason, details)
                 .onSuccess { _statusBanner.value = localizedStrings().msgReportSubmitted }
                 .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun requestStripeOnboarding() {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = marketplaceRepo.requestSellerStripeOnboarding()
+            val res = repo.requestSellerStripeOnboarding()
             _isBusy.value = false
             _pendingCheckoutRedirect.value = res
         }
     }
 
     fun adminSaveGeoPolicy(blockedAccessRaw: String, blockedExitRaw: String, platformFeeBps: Long) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val access = blockedAccessRaw.split(",", " ", ";").map { it.trim().uppercase() }.filter { it.length == 2 }
             val exit = blockedExitRaw.split(",", " ", ";").map { it.trim().uppercase() }.filter { it.length == 2 }
-            val res = marketplaceRepo.adminSaveGeoPolicy(access, exit, platformFeeBps)
+            val res = repo.adminSaveGeoPolicy(access, exit, platformFeeBps)
             _isBusy.value = false
             res.onSuccess {
                 refreshGeoPolicy()
@@ -1622,16 +1788,26 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun adminModerateListing(listingId: String, status: String, active: Boolean) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            marketplaceRepo.adminModerateListing(listingId, status, active)
+            repo.adminModerateListing(listingId, status, active)
                 .onSuccess { _statusBanner.value = String.format(localizedStrings().msgModerationUpdatedFormat, status) }
                 .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun adminResolveReport(reportId: String, nextStatus: String) {
+        val repo = marketplaceRepo
+        if (!isCloudFeatureEnabled || repo == null) {
+            showGuestUnavailableMessage()
+            return
+        }
         viewModelScope.launch {
-            marketplaceRepo.adminResolveReport(reportId, nextStatus)
+            repo.adminResolveReport(reportId, nextStatus)
                 .onSuccess { _statusBanner.value = String.format(localizedStrings().msgReportMarkedFormat, nextStatus) }
                 .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }

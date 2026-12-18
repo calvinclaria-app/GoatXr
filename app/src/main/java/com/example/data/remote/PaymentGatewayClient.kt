@@ -45,6 +45,11 @@ class PaymentGatewayClient {
         purchaseId: String,
         idempotencyKey: String
     ): PaymentCheckoutResult = withContext(Dispatchers.IO) {
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+            return@withContext PaymentCheckoutResult.NotConfigured(
+                "Paid Marketplace checkout is disabled while Guest Mode is active."
+            )
+        }
         val baseUrl = resolvedBaseUrl()
         if (baseUrl.isBlank()) {
             return@withContext PaymentCheckoutResult.NotConfigured(
@@ -100,6 +105,11 @@ class PaymentGatewayClient {
     }
 
     suspend fun requestStripeOnboardingUrl(): PaymentCheckoutResult = withContext(Dispatchers.IO) {
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+            return@withContext PaymentCheckoutResult.NotConfigured(
+                "Seller payout onboarding is disabled while Guest Mode is active."
+            )
+        }
         val baseUrl = resolvedBaseUrl()
         if (baseUrl.isBlank()) {
             return@withContext PaymentCheckoutResult.NotConfigured(

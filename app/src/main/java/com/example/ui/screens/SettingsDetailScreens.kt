@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.BackupMetadataEntity
 import com.example.data.local.DnsConfigurationEntity
@@ -67,6 +68,7 @@ import com.example.i18n.localizedLabel
 import com.example.i18n.localizedName
 import com.example.i18n.localizedSubtitle
 import com.example.security.KeystoreCryptoManager
+import com.example.util.GuestModeUiCopy
 import com.example.ui.components.CountryFlag
 import com.example.ui.components.CountryFlagUtils
 import com.example.ui.components.GoatGlassCard
@@ -200,14 +202,24 @@ fun BackupSyncSubScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 if (currentUser == null) {
-                    Text(
-                        text = strings.backupSignInHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = onSignInGoogle) {
-                        Text(strings.settingsSignInGoogle)
+                    if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                        Text(
+                            text = strings.backupSignInHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = onSignInGoogle) {
+                            Text(strings.settingsSignInGoogle)
+                        }
+                    } else {
+                        StatusBadge(text = strings.accGuestBadge, color = AmberWarn)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = GuestModeUiCopy.cloudBackupDisabledNote(prefs.language),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 } else {
                     Row(

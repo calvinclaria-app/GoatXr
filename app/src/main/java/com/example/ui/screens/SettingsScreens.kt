@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import com.example.BuildConfig
 import com.example.data.local.ApiSourceEntity
 import com.example.data.local.ApplicationFilterEntity
 import com.example.data.local.BackupMetadataEntity
@@ -100,6 +101,7 @@ import com.example.i18n.localizedSubtitle
 import com.example.i18n.localizedTitle
 import com.example.security.UrlSecurityValidator
 import com.example.security.UrlValidationResult
+import com.example.util.GuestModeUiCopy
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
@@ -272,6 +274,7 @@ fun SettingsRootScreen(
                 onSelect = onSelectLanguage
             )
             SettingsSubRoute.ACCOUNT -> AccountSubScreen(
+                language = prefs.language,
                 currentUser = currentUser,
                 isBusy = isBusy,
                 onSignInGoogle = onSignInGoogle,
@@ -479,6 +482,7 @@ private fun SettingsHubList(
 
 @Composable
 private fun AccountSubScreen(
+    language: AppLanguage,
     currentUser: FirebaseUser?,
     isBusy: Boolean,
     onSignInGoogle: () -> Unit,
@@ -503,17 +507,23 @@ private fun AccountSubScreen(
                     Text(strings.accGuestSessionTitle, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = strings.accGuestSessionBody,
+                        text = if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                            strings.accGuestSessionBody
+                        } else {
+                            GuestModeUiCopy.accountDisabledNote(language)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = onSignInGoogle,
-                        enabled = !isBusy,
-                        modifier = Modifier.testTag("google_signin_button")
-                    ) {
-                        Text(strings.settingsSignInGoogle)
+                    if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = onSignInGoogle,
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("google_signin_button")
+                        ) {
+                            Text(strings.settingsSignInGoogle)
+                        }
                     }
                 } else {
                     StatusBadge(text = strings.settingsGoogleLinked, color = EmeraldSafe)

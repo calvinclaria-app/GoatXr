@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.BuildConfig
 import com.example.data.model.ConnectionState
 import com.example.data.model.DiagnosticRecoveryAction
 import com.example.data.remote.GeoPolicyConfig
@@ -543,7 +544,13 @@ fun GoatXrApp(
                                 geoPolicy = currentPolicy,
                                 isPaymentBackendConfigured = viewModel.isPaymentBackendConfigured,
                                 isBusy = isBusy,
-                                onSignInGoogle = { viewModel.signInWithGoogle(context) },
+                                onSignInGoogle = {
+                                    if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                                        viewModel.signInWithGoogle(context)
+                                    } else {
+                                        viewModel.showGuestUnavailableMessage()
+                                    }
+                                },
                                 onSaveListing = viewModel::saveMarketplaceListing,
                                 onSendInquiry = viewModel::sendMarketplaceInquiry,
                                 onReplyInquiry = viewModel::replyMarketplaceInquiry,
@@ -604,7 +611,13 @@ fun GoatXrApp(
                                 onRemoveDuplicatesImport = viewModel::removeDuplicateCandidatesFromPreview,
                                 onCommitImport = viewModel::commitApprovedImports,
                                 onClearImportPreview = viewModel::clearImportPreview,
-                                onSignInGoogle = { viewModel.signInWithGoogle(context) },
+                                onSignInGoogle = {
+                                    if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                                        viewModel.signInWithGoogle(context)
+                                    } else {
+                                        viewModel.showGuestUnavailableMessage()
+                                    }
+                                },
                                 onSubmitCommunity = viewModel::submitCommunityServer,
                                 onImportCommunity = viewModel::importCommunityToLocal,
                                 onTestCommunity = viewModel::testCommunityServer,
@@ -673,7 +686,13 @@ fun GoatXrApp(
                                 connectionHistory = connectionHistory,
                                 isBusy = isBusy,
                                 onSelectLanguage = viewModel::setLanguage,
-                                onSignInGoogle = { viewModel.signInWithGoogle(context) },
+                                onSignInGoogle = {
+                                    if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                                        viewModel.signInWithGoogle(context)
+                                    } else {
+                                        viewModel.showGuestUnavailableMessage()
+                                    }
+                                },
                                 onMigrateGuest = viewModel::migrateGuestProfiles,
                                 onSignOut = { viewModel.signOut(context) },
                                 onDeleteAccount = { viewModel.deleteAccount(context) },

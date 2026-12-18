@@ -1,14 +1,13 @@
 package com.example.data.repository
 
 import android.content.Context
-import com.example.R
+import com.example.BuildConfig
 import com.example.data.local.GoatXrDatabase
 import com.example.data.local.MTProtoProfileEntity
 import com.example.data.local.ProxyProfileEntity
 import com.example.data.local.VpnProfileEntity
 import com.example.data.model.AuditEventDoc
 import com.example.data.model.EncryptedListingSecretDoc
-import com.example.data.model.GeoAccessPolicyDoc
 import com.example.data.model.MarketplaceCategory
 import com.example.data.model.MarketplaceFavoriteDoc
 import com.example.data.model.MarketplaceInquiryDoc
@@ -27,9 +26,8 @@ import com.example.data.remote.PaymentCheckoutResult
 import com.example.data.remote.PaymentGatewayClient
 import com.example.data.remote.ProfileImportParser
 import com.example.security.KeystoreCryptoManager
-import com.google.firebase.Firebase
+import com.example.util.FirebaseAvailability
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -38,7 +36,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -46,19 +44,29 @@ import java.util.UUID
 class MarketplaceRepository(
     private val context: Context,
     private val localDb: GoatXrDatabase,
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        context.applicationContext.getString(R.string.firestore_database_id)
-    ),
-    private val auth: FirebaseAuth = Firebase.auth,
+    private val db: FirebaseFirestore? = FirebaseAvailability.safeFirestore(context),
+    private val auth: FirebaseAuth? = FirebaseAvailability.safeAuth(context),
     private val paymentClient: PaymentGatewayClient = PaymentGatewayClient()
 ) {
+    private fun requireFirestore(): FirebaseFirestore {
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+            throw IllegalStateException("Marketplace cloud services are disabled in Guest Mode.")
+        }
+        return db ?: throw IllegalStateException("Cloud database unavailable in Guest Mode.")
+    }
+
     private fun requireUid(): String {
-        return auth.currentUser?.uid
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+            throw IllegalStateException("Marketplace accounts are disabled in Guest Mode.")
+        }
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("Google Sign-In is required for Marketplace transactions.")
     }
 
     fun observePublicListings(): Flow<List<MarketplaceListingDoc>> {
-        return db.collection("marketplace_listings")
+        val firestore = db
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null) return flowOf(emptyList())
+        return firestore.collection("marketplace_listings")
             .whereEqualTo("moderationStatus", "APPROVED")
             .whereEqualTo("active", true)
             .snapshots()
@@ -77,8 +85,9 @@ class MarketplaceRepository(
     }
 
     fun observeSellerListings(sellerId: String): Flow<List<MarketplaceListingDoc>> {
-        if (sellerId.isBlank()) return emptyFlow()
-        return db.collection("marketplace_listings")
+        val firestore = db
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null || sellerId.isBlank()) return flowOf(emptyList())
+        return firestore.collection("marketplace_listings")
             .whereEqualTo("sellerId", sellerId)
             .snapshots()
             .map { it.toObjects(MarketplaceListingDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
@@ -86,8 +95,9 @@ class MarketplaceRepository(
     }
 
     fun observeSellerProfile(sellerId: String): Flow<SellerProfileDoc?> {
-        if (sellerId.isBlank()) return emptyFlow()
-        return db.collection("seller_profiles").document(sellerId)
+        val firestore = db
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null || sellerId.isBlank()) return flowOf(null)
+        return firestore.collection("seller_profiles").document(sellerId)
             .snapshots()
             .map { snap ->
                 if (snap.exists()) snap.toObject(SellerProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -97,15 +107,23 @@ class MarketplaceRepository(
     }
 
     fun observeFeaturedSellers(): Flow<List<SellerProfileDoc>> {
-        return db.collection("seller_profiles")
+        val firestore = db
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null) return flowOf(emptyList())
+        return firestore.collection("seller_profiles")
             .snapshots()
             .map { it.toObjects(SellerProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
             .catch { emit(emptyList()) }
     }
 
     fun observeBuyerPurchases(buyerId: String): Flow<List<MarketplacePurchaseDoc>> {
-        if (buyerId.isBlank() || auth.currentUser?.uid != buyerId) return emptyFlow()
-        return db.collection("marketplace_purchases")
+        val firestore = db
+        val firebaseAuth = auth
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null || firebaseAuth == null ||
+            buyerId.isBlank() || firebaseAuth.currentUser?.uid != buyerId
+        ) {
+            return flowOf(emptyList())
+        }
+        return firestore.collection("marketplace_purchases")
             .whereEqualTo("buyerId", buyerId)
             .snapshots()
             .map { it.toObjects(MarketplacePurchaseDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
@@ -113,8 +131,14 @@ class MarketplaceRepository(
     }
 
     fun observeSellerPurchases(sellerId: String): Flow<List<MarketplacePurchaseDoc>> {
-        if (sellerId.isBlank() || auth.currentUser?.uid != sellerId) return emptyFlow()
-        return db.collection("marketplace_purchases")
+        val firestore = db
+        val firebaseAuth = auth
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null || firebaseAuth == null ||
+            sellerId.isBlank() || firebaseAuth.currentUser?.uid != sellerId
+        ) {
+            return flowOf(emptyList())
+        }
+        return firestore.collection("marketplace_purchases")
             .whereEqualTo("sellerId", sellerId)
             .snapshots()
             .map { it.toObjects(MarketplacePurchaseDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
@@ -122,8 +146,14 @@ class MarketplaceRepository(
     }
 
     fun observeSellerPayouts(sellerId: String): Flow<List<SellerPayoutDoc>> {
-        if (sellerId.isBlank() || auth.currentUser?.uid != sellerId) return emptyFlow()
-        return db.collection("seller_payouts")
+        val firestore = db
+        val firebaseAuth = auth
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null || firebaseAuth == null ||
+            sellerId.isBlank() || firebaseAuth.currentUser?.uid != sellerId
+        ) {
+            return flowOf(emptyList())
+        }
+        return firestore.collection("seller_payouts")
             .whereEqualTo("sellerId", sellerId)
             .snapshots()
             .map { it.toObjects(SellerPayoutDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
@@ -131,8 +161,14 @@ class MarketplaceRepository(
     }
 
     fun observeFavorites(userId: String): Flow<Set<String>> {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) return emptyFlow()
-        return db.collection("marketplace_favorites")
+        val firestore = db
+        val firebaseAuth = auth
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null || firebaseAuth == null ||
+            userId.isBlank() || firebaseAuth.currentUser?.uid != userId
+        ) {
+            return flowOf(emptySet())
+        }
+        return firestore.collection("marketplace_favorites")
             .whereEqualTo("userId", userId)
             .snapshots()
             .map { snap ->
@@ -142,37 +178,45 @@ class MarketplaceRepository(
     }
 
     fun observeIsAdmin(uid: String?): Flow<Boolean> {
-        if (uid.isNullOrBlank()) return kotlinx.coroutines.flow.flowOf(false)
-        return db.collection("users").document(uid)
+        val firestore = db
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null || uid.isNullOrBlank()) return flowOf(false)
+        return firestore.collection("users").document(uid)
             .snapshots()
             .map { snap -> snap.exists() && snap.getString("role") == "ADMIN" }
             .catch { emit(false) }
     }
 
     fun observeAdminReports(): Flow<List<MarketplaceReportDoc>> {
-        return db.collection("marketplace_reports")
+        val firestore = db
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null) return flowOf(emptyList())
+        return firestore.collection("marketplace_reports")
             .snapshots()
             .map { it.toObjects(MarketplaceReportDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
             .catch { emit(emptyList()) }
     }
 
     fun observeAdminListings(): Flow<List<MarketplaceListingDoc>> {
-        return db.collection("marketplace_listings")
+        val firestore = db
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null) return flowOf(emptyList())
+        return firestore.collection("marketplace_listings")
             .snapshots()
             .map { it.toObjects(MarketplaceListingDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
             .catch { emit(emptyList()) }
     }
 
     fun observeAuditEvents(): Flow<List<AuditEventDoc>> {
-        return db.collection("audit_events")
+        val firestore = db
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null) return flowOf(emptyList())
+        return firestore.collection("audit_events")
             .snapshots()
             .map { it.toObjects(AuditEventDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
             .catch { emit(emptyList()) }
     }
 
     fun observeSellerReviews(sellerId: String): Flow<List<SellerReviewDoc>> {
-        if (sellerId.isBlank()) return emptyFlow()
-        return db.collection("seller_reviews")
+        val firestore = db
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null || sellerId.isBlank()) return flowOf(emptyList())
+        return firestore.collection("seller_reviews")
             .whereEqualTo("sellerId", sellerId)
             .snapshots()
             .map { it.toObjects(SellerReviewDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
@@ -180,8 +224,14 @@ class MarketplaceRepository(
     }
 
     fun observeBuyerInquiries(buyerId: String): Flow<List<MarketplaceInquiryDoc>> {
-        if (buyerId.isBlank() || auth.currentUser?.uid != buyerId) return emptyFlow()
-        return db.collection("marketplace_inquiries")
+        val firestore = db
+        val firebaseAuth = auth
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null || firebaseAuth == null ||
+            buyerId.isBlank() || firebaseAuth.currentUser?.uid != buyerId
+        ) {
+            return flowOf(emptyList())
+        }
+        return firestore.collection("marketplace_inquiries")
             .whereEqualTo("buyerId", buyerId)
             .snapshots()
             .map { it.toObjects(MarketplaceInquiryDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
@@ -189,8 +239,14 @@ class MarketplaceRepository(
     }
 
     fun observeSellerInquiries(sellerId: String): Flow<List<MarketplaceInquiryDoc>> {
-        if (sellerId.isBlank() || auth.currentUser?.uid != sellerId) return emptyFlow()
-        return db.collection("marketplace_inquiries")
+        val firestore = db
+        val firebaseAuth = auth
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firestore == null || firebaseAuth == null ||
+            sellerId.isBlank() || firebaseAuth.currentUser?.uid != sellerId
+        ) {
+            return flowOf(emptyList())
+        }
+        return firestore.collection("marketplace_inquiries")
             .whereEqualTo("sellerId", sellerId)
             .snapshots()
             .map { it.toObjects(MarketplaceInquiryDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
@@ -215,8 +271,10 @@ class MarketplaceRepository(
         vpsSpecs: VpsSpecInput? = null
     ): Result<String> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
-            val user = auth.currentUser!!
+            val user = auth?.currentUser
+                ?: return Result.failure(IllegalStateException("Google Sign-In is required for Marketplace transactions."))
             require(ownershipAttested) { "You must confirm ownership or distribution rights." }
             require(title.trim().length in 3..120) { "Title must be 3-120 characters." }
             require(description.trim().length in 3..1000) { "Description must be 3-1000 characters." }
@@ -245,7 +303,7 @@ class MarketplaceRepository(
 
             // Duplicate active listing detection when creating new
             if (existingId == null) {
-                val dup = db.collection("marketplace_listings")
+                val dup = firestore.collection("marketplace_listings")
                     .whereEqualTo("moderationStatus", "APPROVED")
                     .whereEqualTo("active", true)
                     .whereEqualTo("endpointHash", endpointHash)
@@ -257,7 +315,7 @@ class MarketplaceRepository(
             }
 
             // Ensure seller profile document exists
-            val sellerRef = db.collection("seller_profiles").document(uid)
+            val sellerRef = firestore.collection("seller_profiles").document(uid)
             val sellerSnap = sellerRef.get().await()
             val sellerDisplayName = (user.displayName ?: "GoatXr Seller").take(80)
             if (!sellerSnap.exists()) {
@@ -282,7 +340,7 @@ class MarketplaceRepository(
             }
 
             val listingId = existingId ?: UUID.randomUUID().toString().replace("-", "_")
-            val listingRef = db.collection("marketplace_listings").document(listingId)
+            val listingRef = firestore.collection("marketplace_listings").document(listingId)
 
             val vps = if (category == MarketplaceCategory.VPS_VDS) (vpsSpecs ?: VpsSpecInput()) else null
             if (existingId == null) {
@@ -367,7 +425,7 @@ class MarketplaceRepository(
             if (secretTrimmed.isNotBlank()) {
                 val encPayload = KeystoreCryptoManager.encrypt(secretTrimmed)
                 val checksum = KeystoreCryptoManager.sha256Hex(secretTrimmed)
-                val secretRef = db.collection("encrypted_listing_secrets").document(listingId)
+                val secretRef = firestore.collection("encrypted_listing_secrets").document(listingId)
                 val secretPayload = mapOf(
                     "listingId" to listingId,
                     "sellerId" to uid,
@@ -392,8 +450,9 @@ class MarketplaceRepository(
 
     suspend fun toggleListingActive(listing: MarketplaceListingDoc): Result<Unit> {
         return try {
+            val firestore = requireFirestore()
             requireUid()
-            db.collection("marketplace_listings").document(listing.id)
+            firestore.collection("marketplace_listings").document(listing.id)
                 .update(mapOf("active" to !listing.active, "updatedAt" to FieldValue.serverTimestamp()))
                 .await()
             Result.success(Unit)
@@ -404,9 +463,10 @@ class MarketplaceRepository(
 
     suspend fun deleteListing(listingId: String): Result<Unit> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
-            db.collection("encrypted_listing_secrets").document(listingId).delete().await()
-            db.collection("marketplace_listings").document(listingId).delete().await()
+            firestore.collection("encrypted_listing_secrets").document(listingId).delete().await()
+            firestore.collection("marketplace_listings").document(listingId).delete().await()
             logAuditEvent(uid, "LISTING_DELETED", "marketplace_listings", listingId, "Deleted listing")
             Result.success(Unit)
         } catch (e: Exception) {
@@ -416,9 +476,10 @@ class MarketplaceRepository(
 
     suspend fun toggleFavorite(listingId: String, currentlyFav: Boolean): Result<Unit> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
             val favId = "${uid}_$listingId".take(128)
-            val ref = db.collection("marketplace_favorites").document(favId)
+            val ref = firestore.collection("marketplace_favorites").document(favId)
             if (currentlyFav) {
                 ref.delete().await()
             } else {
@@ -446,10 +507,11 @@ class MarketplaceRepository(
         platformFeeBps: Int
     ): Result<PaymentCheckoutResult> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
             val purchaseId = "${uid}_${listing.id}"
             val idempotencyKey = UUID.randomUUID().toString()
-            val purchaseRef = db.collection("marketplace_purchases").document(purchaseId)
+            val purchaseRef = firestore.collection("marketplace_purchases").document(purchaseId)
 
             if (listing.isFree || listing.priceCents == 0L) {
                 purchaseRef.set(
@@ -518,11 +580,12 @@ class MarketplaceRepository(
      */
     suspend fun deliverPurchasedProfileToLocal(purchase: MarketplacePurchaseDoc): Result<Int> {
         return try {
+            val firestore = requireFirestore()
             requireUid()
             if (purchase.paymentStatus != "PAID" || purchase.deliveryStatus != "DELIVERED") {
                 return Result.failure(IllegalStateException("Payment must be verified before delivery."))
             }
-            val secretSnap = db.collection("encrypted_listing_secrets").document(purchase.listingId).get().await()
+            val secretSnap = firestore.collection("encrypted_listing_secrets").document(purchase.listingId).get().await()
             if (!secretSnap.exists()) {
                 return Result.failure(IllegalStateException("Encrypted profile payload not found."))
             }
@@ -618,8 +681,9 @@ class MarketplaceRepository(
 
     suspend fun requestRefundOrDispute(purchaseId: String, reason: String): Result<Unit> {
         return try {
+            val firestore = requireFirestore()
             requireUid()
-            db.collection("marketplace_purchases").document(purchaseId).update(
+            firestore.collection("marketplace_purchases").document(purchaseId).update(
                 mapOf(
                     "paymentStatus" to "DISPUTED",
                     "refundReason" to reason.trim().take(400),
@@ -638,10 +702,11 @@ class MarketplaceRepository(
         comment: String
     ): Result<Unit> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
-            val buyerName = auth.currentUser?.displayName ?: "Verified Buyer"
+            val buyerName = auth?.currentUser?.displayName ?: "Verified Buyer"
             val reviewId = UUID.randomUUID().toString().replace("-", "_")
-            db.collection("seller_reviews").document(reviewId).set(
+            firestore.collection("seller_reviews").document(reviewId).set(
                 mapOf(
                     "sellerId" to purchase.sellerId,
                     "buyerId" to uid,
@@ -653,7 +718,7 @@ class MarketplaceRepository(
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            db.collection("marketplace_purchases").document(purchase.id).update(
+            firestore.collection("marketplace_purchases").document(purchase.id).update(
                 mapOf("reviewed" to true, "updatedAt" to FieldValue.serverTimestamp())
             ).await()
             Result.success(Unit)
@@ -668,9 +733,10 @@ class MarketplaceRepository(
         details: String
     ): Result<Unit> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
             val reportId = UUID.randomUUID().toString().replace("-", "_")
-            db.collection("marketplace_reports").document(reportId).set(
+            firestore.collection("marketplace_reports").document(reportId).set(
                 mapOf(
                     "listingId" to listing.id,
                     "reporterId" to uid,
@@ -682,7 +748,7 @@ class MarketplaceRepository(
                 )
             ).await()
             val nextStatus = if (listing.reportCount + 1 >= 5) "PENDING_REVIEW" else listing.moderationStatus
-            db.collection("marketplace_listings").document(listing.id).update(
+            firestore.collection("marketplace_listings").document(listing.id).update(
                 mapOf(
                     "reportCount" to FieldValue.increment(1L),
                     "moderationStatus" to nextStatus,
@@ -701,6 +767,7 @@ class MarketplaceRepository(
         message: String
     ): Result<String> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
             require(listing.sellerId != uid) { "You cannot send an inquiry to your own listing." }
             val cleanSubject = subject.trim()
@@ -709,8 +776,8 @@ class MarketplaceRepository(
             require(cleanMessage.length in 3..1000) { "Inquiry message must be 3-1000 characters." }
 
             val inquiryId = UUID.randomUUID().toString().replace("-", "_")
-            val buyerName = (auth.currentUser?.displayName ?: "Verified Buyer").take(80)
-            db.collection("marketplace_inquiries").document(inquiryId).set(
+            val buyerName = (auth?.currentUser?.displayName ?: "Verified Buyer").take(80)
+            firestore.collection("marketplace_inquiries").document(inquiryId).set(
                 mapOf(
                     "listingId" to listing.id,
                     "listingTitle" to listing.title.take(120),
@@ -741,12 +808,13 @@ class MarketplaceRepository(
         closeInquiry: Boolean = false
     ): Result<Unit> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
             require(uid == inquiry.sellerId) { "Only the seller can reply to this inquiry." }
             val cleanReply = replyText.trim()
             require(cleanReply.length in 1..1000) { "Reply must be 1-1000 characters." }
             val nextStatus = if (closeInquiry) "CLOSED" else "REPLIED"
-            db.collection("marketplace_inquiries").document(inquiry.id).update(
+            firestore.collection("marketplace_inquiries").document(inquiry.id).update(
                 mapOf(
                     "replyMessage" to cleanReply,
                     "status" to nextStatus,
@@ -769,8 +837,9 @@ class MarketplaceRepository(
         platformFeeBps: Long
     ): Result<Unit> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
-            db.collection("geo_access_policy").document("default").set(
+            firestore.collection("geo_access_policy").document("default").set(
                 mapOf(
                     "blockedAccessCountries" to blockedAccess.map { it.trim().uppercase() }.filter { it.length == 2 }.distinct(),
                     "blockedExitCountries" to blockedExit.map { it.trim().uppercase() }.filter { it.length == 2 }.distinct(),
@@ -791,8 +860,9 @@ class MarketplaceRepository(
 
     suspend fun adminModerateListing(listingId: String, status: String, active: Boolean): Result<Unit> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
-            db.collection("marketplace_listings").document(listingId).update(
+            firestore.collection("marketplace_listings").document(listingId).update(
                 mapOf(
                     "moderationStatus" to status,
                     "active" to active,
@@ -808,8 +878,9 @@ class MarketplaceRepository(
 
     suspend fun adminResolveReport(reportId: String, nextStatus: String): Result<Unit> {
         return try {
+            val firestore = requireFirestore()
             val uid = requireUid()
-            db.collection("marketplace_reports").document(reportId).update(
+            firestore.collection("marketplace_reports").document(reportId).update(
                 mapOf("status" to nextStatus, "updatedAt" to FieldValue.serverTimestamp())
             ).await()
             logAuditEvent(uid, "REPORT_MODERATED", "marketplace_reports", reportId, nextStatus)
@@ -822,9 +893,10 @@ class MarketplaceRepository(
     suspend fun requestSellerStripeOnboarding(): PaymentCheckoutResult = paymentClient.requestStripeOnboardingUrl()
 
     private suspend fun logAuditEvent(actorId: String, action: String, targetCol: String, targetId: String, summary: String) {
+        val firestore = db ?: return
         val id = UUID.randomUUID().toString().replace("-", "_")
         runCatching {
-            db.collection("audit_events").document(id).set(
+            firestore.collection("audit_events").document(id).set(
                 mapOf(
                     "actorId" to actorId,
                     "action" to action,

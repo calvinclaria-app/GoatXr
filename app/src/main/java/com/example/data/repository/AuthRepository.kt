@@ -9,20 +9,19 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
+import com.example.BuildConfig
 import com.example.data.local.ProxyProfileDao
 import com.example.data.model.FirestoreUserAccount
 import com.example.data.model.OperationType
 import com.example.data.model.handleFirestoreError
+import com.example.util.FirebaseAvailability
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -31,6 +30,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
@@ -41,29 +41,48 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 }
 
 class AuthRepository(
-    private val db: FirebaseFirestore,
+    private val db: FirebaseFirestore?,
     private val proxyDao: ProxyProfileDao,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth?
 ) {
     constructor(context: Context, proxyDao: ProxyProfileDao) : this(
-        db = FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        ),
-        proxyDao = proxyDao
+        db = FirebaseAvailability.safeFirestore(context),
+        proxyDao = proxyDao,
+        auth = FirebaseAvailability.safeAuth(context)
     )
 
-    fun observeAuthUser(): Flow<FirebaseUser?> = callbackFlow {
-        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            trySend(firebaseAuth.currentUser)
+    private fun resolveGoogleWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resId == 0) return null
+        return runCatching { context.getString(resId) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun observeAuthUser(): Flow<FirebaseUser?> {
+        val firebaseAuth = auth
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || firebaseAuth == null) {
+            return flowOf(null)
         }
-        auth.addAuthStateListener(listener)
-        awaitClose { auth.removeAuthStateListener(listener) }
+        return callbackFlow {
+            val listener = FirebaseAuth.AuthStateListener { stateAuth ->
+                trySend(stateAuth.currentUser)
+            }
+            firebaseAuth.addAuthStateListener(listener)
+            awaitClose { firebaseAuth.removeAuthStateListener(listener) }
+        }
     }
 
     suspend fun attemptSilentAutoSignIn(context: Context) {
-        if (auth.currentUser != null) return
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) return
+        val firebaseAuth = auth ?: return
+        if (firebaseAuth.currentUser != null) return
         val activity = context.findActivity() ?: return
-        val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull() ?: return
+        val clientId = resolveGoogleWebClientId(context) ?: return
         val credentialManager = CredentialManager.create(context)
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(true)
@@ -77,7 +96,7 @@ class AuthRepository(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 ensureUserAccountDocument()
             }
         } catch (e: CancellationException) {
@@ -88,13 +107,15 @@ class AuthRepository(
     }
 
     suspend fun signInWithGoogleInteractive(context: Context): Result<FirebaseUser> {
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+            return Result.failure(IllegalStateException(GUEST_MODE_UNAVAILABLE_MSG))
+        }
+        val firebaseAuth = auth
+            ?: return Result.failure(IllegalStateException(GUEST_MODE_UNAVAILABLE_MSG))
         val activity = context.findActivity()
             ?: return Result.failure(IllegalStateException("Unable to launch Google Sign-In without an Activity."))
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            return Result.failure(IllegalStateException("Google Sign-In configuration missing."))
-        }
+        val clientId = resolveGoogleWebClientId(context)
+            ?: return Result.failure(IllegalStateException("Google Sign-In configuration missing in this build."))
 
         val credentialManager = CredentialManager.create(context)
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -106,7 +127,7 @@ class AuthRepository(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val authResult = auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                val authResult = firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 val user = authResult.user
                     ?: return Result.failure(IllegalStateException("Firebase sign-in returned no user."))
                 ensureUserAccountDocument()
@@ -126,11 +147,16 @@ class AuthRepository(
     }
 
     suspend fun ensureUserAccountDocument(preferredLanguageCode: String = "tr"): Result<FirestoreUserAccount> {
-        val user = auth.currentUser
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+            return Result.failure(IllegalStateException(GUEST_MODE_UNAVAILABLE_MSG))
+        }
+        val firestore = db
+            ?: return Result.failure(IllegalStateException(GUEST_MODE_UNAVAILABLE_MSG))
+        val user = auth?.currentUser
             ?: return Result.failure(IllegalStateException("User not signed in."))
         val docPath = "users/${user.uid}"
         return try {
-            val docRef = db.document(docPath)
+            val docRef = firestore.document(docPath)
             val snap = docRef.get().await()
             if (!snap.exists()) {
                 val displayName = (user.displayName ?: "GoatXr User").take(80).ifBlank { "GoatXr User" }
@@ -167,9 +193,11 @@ class AuthRepository(
     }
 
     suspend fun updatePreferredLanguage(languageCode: String) {
-        val uid = auth.currentUser?.uid ?: return
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) return
+        val firestore = db ?: return
+        val uid = auth?.currentUser?.uid ?: return
         runCatching {
-            db.collection("users").document(uid).update(
+            firestore.collection("users").document(uid).update(
                 mapOf(
                     "preferredLanguage" to languageCode.take(12),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -182,7 +210,12 @@ class AuthRepository(
      * Guest-to-Google migration: uploads local user-owned non-secret proxy metadata to Firestore.
      */
     suspend fun migrateGuestProfilesToAccount(): Result<Int> {
-        val uid = auth.currentUser?.uid
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+            return Result.failure(IllegalStateException(GUEST_MODE_UNAVAILABLE_MSG))
+        }
+        val firestore = db
+            ?: return Result.failure(IllegalStateException(GUEST_MODE_UNAVAILABLE_MSG))
+        val uid = auth?.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Sign in with Google first to migrate profiles."))
         val basePath = "users/$uid/profiles"
         return try {
@@ -190,7 +223,7 @@ class AuthRepository(
             var migrated = 0
             for (profile in localOwned) {
                 val safeId = profile.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
-                val docRef = db.collection("users").document(uid).collection("profiles").document(safeId)
+                val docRef = firestore.collection("users").document(uid).collection("profiles").document(safeId)
                 val existing = docRef.get().await()
                 val payload = mutableMapOf<String, Any>(
                     "userId" to uid,
@@ -224,6 +257,7 @@ class AuthRepository(
     }
 
     suspend fun signOut(context: Context) {
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED || auth == null) return
         withContext(NonCancellable) {
             try {
                 CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
@@ -236,15 +270,20 @@ class AuthRepository(
     }
 
     suspend fun deleteAccount(context: Context): Result<Unit> {
-        val user = auth.currentUser ?: return Result.failure(IllegalStateException("No signed-in account."))
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+            return Result.failure(IllegalStateException(GUEST_MODE_UNAVAILABLE_MSG))
+        }
+        val firestore = db
+            ?: return Result.failure(IllegalStateException(GUEST_MODE_UNAVAILABLE_MSG))
+        val user = auth?.currentUser
+            ?: return Result.failure(IllegalStateException("No signed-in account."))
         val uid = user.uid
         return try {
-            // Delete user subcollections & root doc first
-            val profileDocs = db.collection("users").document(uid).collection("profiles").get().await()
+            val profileDocs = firestore.collection("users").document(uid).collection("profiles").get().await()
             profileDocs.documents.forEach { it.reference.delete().await() }
-            val backupDocs = db.collection("users").document(uid).collection("backups").get().await()
+            val backupDocs = firestore.collection("users").document(uid).collection("backups").get().await()
             backupDocs.documents.forEach { it.reference.delete().await() }
-            db.collection("users").document(uid).delete().await()
+            firestore.collection("users").document(uid).delete().await()
             user.delete().await()
             signOut(context)
             Result.success(Unit)
@@ -258,5 +297,7 @@ class AuthRepository(
 
     companion object {
         private const val TAG = "AuthRepository"
+        private const val GUEST_MODE_UNAVAILABLE_MSG =
+            "Google Sign-In is disabled in Guest Mode."
     }
 }

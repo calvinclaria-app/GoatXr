@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.CommunityProfileDoc
 import com.example.data.model.VerificationStatus
@@ -62,6 +63,7 @@ import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.theme.TurquoiseVivid
 import com.example.ui.theme.VioletAura
 import com.example.ui.viewmodel.CommunityUiState
+import com.example.util.GuestModeUiCopy
 import com.google.firebase.auth.FirebaseUser
 
 @Composable
@@ -116,16 +118,26 @@ fun GoatXrCommunityTab(
         if (currentUser == null || communityState is CommunityUiState.GuestLocked) {
             item {
                 GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+                    if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                        StatusBadge(text = strings.accGuestBadge, color = AmberWarn)
+                        Spacer(Modifier.height(8.dp))
+                    }
                     Text(strings.commGuestTitle, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = strings.commGuestBody,
+                        text = if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                            strings.commGuestBody
+                        } else {
+                            GuestModeUiCopy.communityDisabledNotice(strings.languageCode)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Button(onClick = onSignInGoogle, enabled = !isBusy) {
-                        Text(strings.settingsSignInGoogle)
+                    if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = onSignInGoogle, enabled = !isBusy) {
+                            Text(strings.settingsSignInGoogle)
+                        }
                     }
                 }
             }

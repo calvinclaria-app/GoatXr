@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.model.AuditEventDoc
 import com.example.data.model.MarketplaceCategory
 import com.example.data.model.MarketplaceInquiryDoc
@@ -80,6 +81,7 @@ import com.example.ui.theme.LocalGoatTokens
 import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.theme.TurquoiseVivid
 import com.example.ui.theme.VioletAura
+import com.example.util.GuestModeUiCopy
 import com.google.firebase.auth.FirebaseUser
 
 enum class MarketplaceTab {
@@ -437,14 +439,23 @@ private fun BrowseMarketplaceTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = strings.marketGuestNotice,
+                            text = if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                                strings.marketGuestNotice
+                            } else {
+                                GuestModeUiCopy.marketplaceBrowseGuestNote(language)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.cardSecondaryContentColor,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Button(onClick = onSignInGoogle, modifier = Modifier.testTag("market_guest_signin_btn")) {
-                            Text(strings.settingsSignInGoogle, maxLines = 1)
+                        if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                            Spacer(Modifier.width(8.dp))
+                            Button(onClick = onSignInGoogle, modifier = Modifier.testTag("market_guest_signin_btn")) {
+                                Text(strings.settingsSignInGoogle, maxLines = 1)
+                            }
+                        } else {
+                            Spacer(Modifier.width(8.dp))
+                            StatusBadge(text = strings.accGuestBadge, color = AmberWarn)
                         }
                     }
                 }
@@ -589,7 +600,11 @@ private fun BrowseMarketplaceTab(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = strings.marketSecretsLockedNotice,
+                        text = if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                            strings.marketSecretsLockedNotice
+                        } else {
+                            GuestModeUiCopy.marketplaceEmptyGuestNote(language)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.cardSecondaryContentColor
                     )
@@ -719,10 +734,20 @@ private fun SellerHubTab(
             GoatGlassCard(modifier = Modifier.widthIn(max = 520.dp)) {
                 Icon(Icons.Rounded.Storefront, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.height(8.dp))
-                Text(strings.marketSignInRequired, style = MaterialTheme.typography.titleMedium, color = tokens.cardContentColor)
-                Spacer(Modifier.height(10.dp))
-                Button(onClick = onSignInGoogle, modifier = Modifier.testTag("seller_signin_button")) {
-                    Text(strings.settingsSignInGoogle)
+                if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                    Text(strings.marketSignInRequired, style = MaterialTheme.typography.titleMedium, color = tokens.cardContentColor)
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = onSignInGoogle, modifier = Modifier.testTag("seller_signin_button")) {
+                        Text(strings.settingsSignInGoogle)
+                    }
+                } else {
+                    StatusBadge(text = strings.accGuestBadge, color = AmberWarn)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = GuestModeUiCopy.marketplaceSellerGuestNote(language),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.cardContentColor
+                    )
                 }
             }
         }
@@ -899,10 +924,20 @@ private fun BuyerHubTab(
             GoatGlassCard(modifier = Modifier.widthIn(max = 520.dp)) {
                 Icon(Icons.Rounded.ShoppingBag, contentDescription = null, tint = TurquoiseVivid, modifier = Modifier.size(36.dp))
                 Spacer(Modifier.height(8.dp))
-                Text(strings.marketSignInRequired, style = MaterialTheme.typography.titleMedium, color = tokens.cardContentColor)
-                Spacer(Modifier.height(10.dp))
-                Button(onClick = onSignInGoogle) {
-                    Text(strings.settingsSignInGoogle)
+                if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                    Text(strings.marketSignInRequired, style = MaterialTheme.typography.titleMedium, color = tokens.cardContentColor)
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = onSignInGoogle) {
+                        Text(strings.settingsSignInGoogle)
+                    }
+                } else {
+                    StatusBadge(text = strings.accGuestBadge, color = AmberWarn)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = GuestModeUiCopy.marketplaceBuyerGuestNote(language),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.cardContentColor
+                    )
                 }
             }
         }

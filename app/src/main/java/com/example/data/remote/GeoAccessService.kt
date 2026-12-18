@@ -5,8 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import com.example.BuildConfig
-import com.example.R
-import com.google.firebase.auth.FirebaseAuth
+import com.example.util.FirebaseAvailability
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
@@ -64,9 +63,7 @@ sealed interface GeoPolicyDecision {
  * and secondary device locale signals strictly for risk discrepancy (never blocking on locale alone).
  */
 class GeoAccessService(private val context: Context) {
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        context.applicationContext.getString(R.string.firestore_database_id)
-    )
+    private val db: FirebaseFirestore? by lazy { FirebaseAvailability.safeFirestore(context) }
 
     suspend fun fetchPolicyFromBackend(): GeoPolicyConfig = withContext(Dispatchers.IO) {
         // 1. Optional dedicated Node/Cloud backend endpoint if configured
@@ -100,10 +97,12 @@ class GeoAccessService(private val context: Context) {
             if (res != null) return@withContext res
         }
 
-        // 2. Firestore geo_access_policy/default document
-        val doc = runCatching {
-            db.collection("geo_access_policy").document("default").get().await()
-        }.getOrNull()
+        // 2. Firestore geo_access_policy/default document (only when cloud sync is active)
+        val doc = db?.let { firestore ->
+            runCatching {
+                firestore.collection("geo_access_policy").document("default").get().await()
+            }.getOrNull()
+        }
 
         if (doc != null && doc.exists()) {
             @Suppress("UNCHECKED_CAST")
@@ -196,8 +195,15 @@ class GeoAccessService(private val context: Context) {
         detectedIp: String,
         reasonNote: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+            return@withContext Result.failure(
+                IllegalStateException("Cloud regional appeals are unavailable in Guest Mode.")
+            )
+        }
         return@withContext try {
-            val uid = FirebaseAuth.getInstance().currentUser?.uid
+            val firestore = db
+                ?: return@withContext Result.failure(IllegalStateException("Cloud database unavailable."))
+            val uid = FirebaseAvailability.safeAuth(context)?.currentUser?.uid
                 ?: return@withContext Result.failure(IllegalStateException("Google Sign-In required to submit cloud appeal."))
             val appealId = UUID.randomUUID().toString().replace("-", "_")
             val payload = mapOf(
@@ -209,7 +215,7 @@ class GeoAccessService(private val context: Context) {
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            db.collection("geo_appeals").document(appealId).set(payload).await()
+            firestore.collection("geo_appeals").document(appealId).set(payload).await()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)

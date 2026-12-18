@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.remote.GeoPolicyDecision
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalGoatStrings
@@ -119,14 +120,16 @@ fun GeoAccessGateScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(strings.geoRetryButton)
                         }
-                        OutlinedButton(
-                            onClick = { showAppealDialog = true },
-                            enabled = !isBusy,
-                            modifier = Modifier.testTag("geo_appeal_button")
-                        ) {
-                            Icon(Icons.Rounded.SupportAgent, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.geoAppealTitle)
+                        if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                            OutlinedButton(
+                                onClick = { showAppealDialog = true },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("geo_appeal_button")
+                            ) {
+                                Icon(Icons.Rounded.SupportAgent, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.geoAppealTitle)
+                            }
                         }
                     }
                 }

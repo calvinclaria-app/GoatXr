@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -27,10 +26,6 @@ class MainActivity : ComponentActivity() {
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
             val strings = remember(prefs.language) { GoatStringsRegistry.resolve(prefs.language) }
             val layoutDirection = if (prefs.language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-
-            LaunchedEffect(Unit) {
-                viewModel.attemptSilentSignIn(this@MainActivity)
-            }
 
             CompositionLocalProvider(
                 LocalGoatStrings provides strings,
