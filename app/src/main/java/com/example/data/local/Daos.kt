@@ -32,6 +32,9 @@ interface ProxyProfileDao {
     @Query("DELETE FROM proxy_profiles WHERE sourceType = :sourceType AND favorite = 0")
     suspend fun clearNonFavoriteBySource(sourceType: String)
 
+    @Query("DELETE FROM proxy_profiles WHERE sourceType = 'FREE_PROXY_API' AND sourceUrl = :sourceUrl AND favorite = 0")
+    suspend fun clearNonFavoriteBySourceUrl(sourceUrl: String)
+
     @Query("DELETE FROM proxy_profiles WHERE sourceType = 'FREE_PROXY_API'")
     suspend fun clearFreeProxyCache()
 }

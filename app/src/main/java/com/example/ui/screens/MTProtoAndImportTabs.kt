@@ -83,6 +83,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
 import com.example.data.remote.V2RayConfigHelper
+import com.example.i18n.GoatStrings
+import com.example.i18n.LocalGoatStrings
+import com.example.i18n.localized
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CyanElectric
@@ -108,6 +111,7 @@ fun TelegramMTProtoTab(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val strings = LocalGoatStrings.current
     var showEditor by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<MTProtoProfileEntity?>(null) }
     var tgUriInput by remember { mutableStateOf("") }
@@ -121,8 +125,8 @@ fun TelegramMTProtoTab(
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
-                    title = "Telegram MTProto",
-                    subtitle = "Dedicated Telegram proxy center — does not route other Android apps",
+                    title = strings.mtprotoTitle,
+                    subtitle = strings.mtprotoSubtitle,
                     trailing = {
                         Button(onClick = {
                             editingItem = null
@@ -130,13 +134,13 @@ fun TelegramMTProtoTab(
                         }) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Add")
+                            Text(strings.mtprotoAdd)
                         }
                     }
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Secrets are encrypted at rest via Android Keystore. Selecting Open in Telegram launches Telegram's official tg://proxy confirmation prompt.",
+                    text = strings.mtprotoKeystoreNote,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -150,17 +154,17 @@ fun TelegramMTProtoTab(
                         value = tgUriInput,
                         onValueChange = { tgUriInput = it },
                         modifier = Modifier.weight(1f),
-                        label = { Text("Paste tg://proxy?server=... URI") },
+                        label = { Text(strings.mtprotoUriHint) },
                         singleLine = true
                     )
                     OutlinedButton(onClick = {
                         if (tgUriInput.isNotBlank()) {
                             onParseImport(tgUriInput.trim(), "Telegram URI")
                             tgUriInput = ""
-                            onShowMessage("Parsed URI — review in Import & Export tab or save directly.")
+                            onShowMessage(strings.mtprotoParsedNote)
                         }
                     }) {
-                        Text("Parse")
+                        Text(strings.mtprotoParse)
                     }
                 }
             }
@@ -169,10 +173,10 @@ fun TelegramMTProtoTab(
         if (profiles.isEmpty()) {
             item {
                 GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                    Text("No MTProto Proxies Saved", style = MaterialTheme.typography.titleMedium)
+                    Text(strings.mtprotoEmptyTitle, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Tap Add to create a Telegram MTProto configuration or import a tg://proxy link.",
+                        text = strings.mtprotoEmptyBody,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -186,6 +190,8 @@ fun TelegramMTProtoTab(
                 val isTesting = item.id in testingIds
                 val testEnum = enumValues<VerificationStatus>()
                     .firstOrNull { it.name == item.lastTestStatus } ?: VerificationStatus.UNCHECKED
+                val cityText = if (item.city.equals("Unknown", true)) strings.valueUnknown else item.city
+                val countryText = if (item.countryName.equals("Unknown", true)) strings.valueUnknown else item.countryName
 
                 GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -194,7 +200,7 @@ fun TelegramMTProtoTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.name, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "${item.server}:${item.port} • ${item.city}, ${item.countryName}",
+                                text = "${item.server}:${item.port} • $cityText, $countryText",
                                 style = MonoMetricStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -202,7 +208,7 @@ fun TelegramMTProtoTab(
                         IconButton(onClick = { onToggleFavorite(item) }) {
                             Icon(
                                 if (item.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = "Favorite MTProto",
+                                contentDescription = strings.locFilterFavorites,
                                 tint = if (item.favorite) AmberWarn else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -210,11 +216,11 @@ fun TelegramMTProtoTab(
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         StatusBadge(
-                            text = if (secretPlain.isNotBlank()) "Secret Encrypted" else "Missing Secret",
+                            text = if (secretPlain.isNotBlank()) strings.mtprotoSecretEncrypted else strings.mtprotoSecretMissing,
                             color = if (secretPlain.isNotBlank()) TurquoiseVivid else CrimsonAlert
                         )
                         StatusBadge(
-                            text = testEnum.label,
+                            text = testEnum.localized(strings),
                             color = if (testEnum == VerificationStatus.PORT_REACHABLE) CyanElectric else AmberWarn
                         )
                         if (item.latencyMs != null) {
@@ -232,35 +238,35 @@ fun TelegramMTProtoTab(
                                 editingItem = item
                                 showEditor = true
                             }) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Edit MTProto")
+                                Icon(Icons.Rounded.Edit, contentDescription = strings.edit)
                             }
                             IconButton(onClick = {
                                 val uri = DevicePackageHelper.buildTelegramProxyUri(item.server, item.port, secretPlain)
                                 clipboard.setText(AnnotatedString(uri))
-                                onShowMessage("Copied tg://proxy URI")
+                                onShowMessage(strings.mtprotoCopiedUri)
                             }) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy MTProto URI")
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = strings.mtprotoCopiedUri)
                             }
                             IconButton(onClick = { onDelete(item.id) }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Delete MTProto", tint = CrimsonAlert)
+                                Icon(Icons.Rounded.Delete, contentDescription = strings.delete, tint = CrimsonAlert)
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { onTest(item) }, enabled = !isTesting) {
                                 if (isTesting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                                else Text("Test")
+                                else Text(strings.test)
                             }
                             Button(onClick = {
                                 if (!DevicePackageHelper.isTelegramInstalled(context)) {
-                                    onShowMessage("Telegram app not detected on this device.")
+                                    onShowMessage(strings.mtprotoNotInstalled)
                                 } else {
                                     DevicePackageHelper.openTelegramProxy(context, item.server, item.port, secretPlain)
-                                        .onFailure { onShowMessage("Unable to launch Telegram: ${it.localizedMessage}") }
+                                        .onFailure { onShowMessage(it.localizedMessage ?: strings.mtprotoNotInstalled) }
                                 }
                             }) {
                                 Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Open in Telegram")
+                                Text(strings.mtprotoOpenTelegram)
                             }
                         }
                     }
@@ -272,6 +278,7 @@ fun TelegramMTProtoTab(
     if (showEditor) {
         MTProtoEditorDialog(
             initial = editingItem,
+            strings = strings,
             onDismiss = { showEditor = false },
             onSave = { name, server, port, secret, cc, cn, city, desc ->
                 onSave(editingItem?.id, name, server, port, secret, cc, cn, city, desc)
@@ -300,6 +307,7 @@ fun ImportExportTab(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val tokens = LocalGoatTokens.current
+    val strings = LocalGoatStrings.current
     var remoteUrl by remember { mutableStateOf("") }
     var allowInsecureHttp by remember { mutableStateOf(false) }
     var pastedConfig by remember { mutableStateOf("") }
@@ -311,12 +319,12 @@ fun ImportExportTab(
             runCatching {
                 val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
                 if (text.length > 2 * 1024 * 1024) {
-                    onShowMessage("Selected file exceeds 2 MB safety limit.")
+                    onShowMessage(strings.importFileTooLarge)
                 } else {
                     onParseRawText(text, uri.lastPathSegment ?: "Local File")
                 }
             }.onFailure {
-                onShowMessage("Failed to read file: ${it.localizedMessage}")
+                onShowMessage(it.localizedMessage ?: strings.offlineError)
             }
         }
     }
@@ -341,9 +349,9 @@ fun ImportExportTab(
                     put("mtproto_count", mtprotos.size)
                 }.toString(2)
                 context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(json) }
-                onShowMessage("Exported non-secret profile catalog successfully.")
+                onShowMessage(strings.importExportSuccess)
             }.onFailure {
-                onShowMessage("Export failed: ${it.localizedMessage}")
+                onShowMessage(it.localizedMessage ?: strings.offlineError)
             }
         }
     }
@@ -357,8 +365,8 @@ fun ImportExportTab(
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
-                    title = "Import & Export Center",
-                    subtitle = "V2Ray JSON, VLESS, VMess, Trojan, Shadowsocks/Outline, WireGuard, OpenVPN, SOCKS4/5, HTTP/HTTPS, TXT"
+                    title = strings.importTitle,
+                    subtitle = strings.importSubtitle
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -382,12 +390,12 @@ fun ImportExportTab(
                     ) {
                         Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Import File")
+                        Text(strings.editorImportFile)
                     }
                     OutlinedButton(onClick = { exportFileLauncher.launch("goatxr_profiles_export.json") }) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Export JSON")
+                        Text(strings.importExportJson)
                     }
                 }
             }
@@ -395,7 +403,7 @@ fun ImportExportTab(
 
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                Text("Import from URL (HTTPS Verified)", style = MaterialTheme.typography.titleSmall)
+                Text(strings.importUrlTitle, style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = remoteUrl,
@@ -411,17 +419,17 @@ fun ImportExportTab(
                 if (rawSuggestion != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "GitHub HTML blob URL detected. A direct raw-file URL is required.",
+                        text = strings.importGithubHtmlNotice,
                         style = MaterialTheme.typography.bodySmall,
                         color = AmberWarn
                     )
                     TextButton(onClick = { remoteUrl = rawSuggestion }) {
-                        Text("Convert to raw.githubusercontent.com URL")
+                        Text(strings.importGithubConvertBtn)
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = allowInsecureHttp, onCheckedChange = { allowInsecureHttp = it })
-                    Text("Allow insecure http:// source (explicit consent)", style = MaterialTheme.typography.bodySmall)
+                    Text(strings.importAllowHttpConsent, style = MaterialTheme.typography.bodySmall)
                 }
                 Button(
                     onClick = { onFetchUrl(remoteUrl.trim(), allowInsecureHttp) },
@@ -431,14 +439,14 @@ fun ImportExportTab(
                     if (isBusy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Import URL & Preview")
+                    Text(strings.importUrlFetchBtn)
                 }
             }
         }
 
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                Text("Paste Config Text or URIs", style = MaterialTheme.typography.titleSmall)
+                Text(strings.importPasteTitle, style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
@@ -450,7 +458,7 @@ fun ImportExportTab(
                         onClick = {
                             val clip = clipboard.getText()?.text.orEmpty()
                             if (clip.isBlank()) {
-                                onShowMessage("Clipboard is empty.")
+                                onShowMessage(strings.importClipboardEmpty)
                             } else {
                                 pastedConfig = clip
                             }
@@ -459,20 +467,20 @@ fun ImportExportTab(
                     ) {
                         Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Paste")
+                        Text(strings.editorPaste)
                     }
                     OutlinedButton(
                         onClick = {
                             V2RayConfigHelper.formatJsonIfValid(pastedConfig)
                                 .onSuccess { pastedConfig = it }
-                                .onFailure { onShowMessage(it.message ?: "Not JSON") }
+                                .onFailure { onShowMessage(it.message ?: strings.importNotJson) }
                         },
                         enabled = pastedConfig.isNotBlank(),
                         modifier = Modifier.testTag("import_format_json_button")
                     ) {
                         Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Format JSON")
+                        Text(strings.editorFormatJson)
                     }
                     TextButton(
                         onClick = { pastedConfig = "" },
@@ -480,7 +488,7 @@ fun ImportExportTab(
                     ) {
                         Icon(Icons.Rounded.Clear, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Clear")
+                        Text(strings.editorClear)
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -531,7 +539,7 @@ fun ImportExportTab(
                     enabled = pastedConfig.isNotBlank(),
                     modifier = Modifier.testTag("import_validate_paste_button")
                 ) {
-                    Text("Validate & Preview Paste")
+                    Text(strings.importValidatePasteBtn)
                 }
             }
         }
@@ -544,7 +552,7 @@ fun ImportExportTab(
                     highlightBorder = CyanElectric
                 ) {
                     SectionHeader(
-                        title = "Import Review & Preview",
+                        title = strings.importReviewTitle,
                         subtitle = importPreview.sourceLabel
                     )
                     if (importPreview.warningMessage != null) {
@@ -553,23 +561,31 @@ fun ImportExportTab(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Total: ${importPreview.totalEntries} • Valid: ${importPreview.validEntries} • Duplicates: ${importPreview.duplicateEntries} • Invalid: ${importPreview.invalidEntries} • Unsupported: ${importPreview.unsupportedEntries}",
+                        text = String.format(
+                            strings.importPreviewCountsFormat,
+                            importPreview.totalEntries,
+                            importPreview.validEntries,
+                            importPreview.duplicateEntries,
+                            importPreview.invalidEntries,
+                            importPreview.unsupportedEntries
+                        ),
                         style = MonoMetricStyle,
                         color = TurquoiseVivid
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onSelectAllValid(true) }) { Text("Select Valid") }
-                        OutlinedButton(onClick = onRemoveDuplicates) { Text("Drop Duplicates") }
-                        TextButton(onClick = onClearPreview) { Text("Clear") }
+                        OutlinedButton(onClick = { onSelectAllValid(true) }) { Text(strings.importSelectValid) }
+                        OutlinedButton(onClick = onRemoveDuplicates) { Text(strings.importDropDuplicates) }
+                        TextButton(onClick = onClearPreview) { Text(strings.editorClear) }
                     }
                     Spacer(Modifier.height(8.dp))
+                    val selectedCount = importPreview.candidates.count { it.selectedForImport && it.isValid }
                     Button(
                         onClick = { onCommitImport("MANUAL_PREVIEW") },
-                        enabled = importPreview.candidates.any { it.selectedForImport && it.isValid },
+                        enabled = selectedCount > 0,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Save Selected (${importPreview.candidates.count { it.selectedForImport && it.isValid }}) to Library")
+                        Text(String.format(strings.importSaveSelectedFormat, selectedCount))
                     }
                 }
             }
@@ -608,11 +624,18 @@ fun ImportExportTab(
         if (importHistory.isNotEmpty()) {
             item {
                 GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                    Text("Recent Import History", style = MaterialTheme.typography.titleSmall)
+                    Text(strings.importHistoryTitle, style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(6.dp))
                     importHistory.take(5).forEach { h ->
                         Text(
-                            text = "${h.sourceLabel}: imported ${h.importedEntries}/${h.totalEntries} (dup ${h.duplicateEntries}, invalid ${h.invalidEntries})",
+                            text = String.format(
+                                strings.importHistoryRowFormat,
+                                h.sourceLabel,
+                                h.importedEntries,
+                                h.totalEntries,
+                                h.duplicateEntries,
+                                h.invalidEntries
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -626,6 +649,7 @@ fun ImportExportTab(
 @Composable
 private fun MTProtoEditorDialog(
     initial: MTProtoProfileEntity?,
+    strings: GoatStrings,
     onDismiss: () -> Unit,
     onSave: (String, String, Int, String, String, String, String, String) -> Unit
 ) {
@@ -634,34 +658,34 @@ private fun MTProtoEditorDialog(
     var portText by remember { mutableStateOf(initial?.port?.toString() ?: "443") }
     var secret by remember { mutableStateOf(initial?.encryptedSecret?.let { KeystoreCryptoManager.decrypt(it) }.orEmpty()) }
     var countryCode by remember { mutableStateOf(initial?.countryCode ?: "UN") }
-    var countryName by remember { mutableStateOf(initial?.countryName ?: "Unknown") }
-    var city by remember { mutableStateOf(initial?.city ?: "Unknown") }
+    var countryName by remember { mutableStateOf(initial?.countryName ?: strings.valueUnknown) }
+    var city by remember { mutableStateOf(initial?.city ?: strings.mtprotoCityDefault) }
     var description by remember { mutableStateOf(initial?.description.orEmpty()) }
     var revealSecret by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Add MTProto Proxy" else "Edit MTProto Proxy") },
+        title = { Text(if (initial == null) strings.mtprotoCreateTitle else strings.mtprotoEditTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Profile Name") }, singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.manualProfileName) }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = server, onValueChange = { server = it }, label = { Text("Server") }, modifier = Modifier.weight(2f), singleLine = true)
-                    OutlinedTextField(value = portText, onValueChange = { portText = it.filter { ch -> ch.isDigit() } }, label = { Text("Port") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = server, onValueChange = { server = it }, label = { Text(strings.manualHostIp) }, modifier = Modifier.weight(2f), singleLine = true)
+                    OutlinedTextField(value = portText, onValueChange = { portText = it.filter { ch -> ch.isDigit() } }, label = { Text(strings.manualPort) }, modifier = Modifier.weight(1f), singleLine = true)
                 }
                 OutlinedTextField(
                     value = secret,
                     onValueChange = { secret = it },
-                    label = { Text("MTProto Secret") },
+                    label = { Text(strings.mtprotoSecretLabel) },
                     visualTransformation = if (revealSecret) VisualTransformation.None else PasswordVisualTransformation(),
                     singleLine = true
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = countryCode, onValueChange = { countryCode = it.take(2) }, label = { Text("ISO") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = countryName, onValueChange = { countryName = it }, label = { Text("Country") }, modifier = Modifier.weight(2f), singleLine = true)
+                    OutlinedTextField(value = countryName, onValueChange = { countryName = it }, label = { Text(strings.marketListingCountryField) }, modifier = Modifier.weight(2f), singleLine = true)
                 }
-                OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true)
-                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description (optional)") }, maxLines = 2)
+                OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text(strings.marketListingCityField) }, singleLine = true)
+                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text(strings.editorNotesOpt) }, maxLines = 2)
             }
         },
         confirmButton = {
@@ -671,9 +695,9 @@ private fun MTProtoEditorDialog(
                     onSave(name, server, port, secret, countryCode, countryName, city, description)
                 }
             }) {
-                Text("Save")
+                Text(strings.save)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
     )
 }

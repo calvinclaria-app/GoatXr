@@ -83,11 +83,12 @@ service cloud.firestore {
     }
 
     function isValidMarketplaceListing(data) {
-      return data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
+      return !('id' in data) &&
+             data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
              data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80 &&
              data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
              data.description is string && data.description.size() >= 3 && data.description.size() <= 1000 &&
-             data.category in ['WIREGUARD', 'OPENVPN', 'SHADOWSOCKS', 'V2RAY', 'SOCKS', 'HTTP_PROXY', 'MTPROTO', 'OTHER'] &&
+             data.category in ['WIREGUARD', 'OPENVPN', 'SHADOWSOCKS', 'V2RAY', 'SOCKS', 'HTTP_PROXY', 'MTPROTO', 'VPS_VDS', 'OTHER'] &&
              data.protocol is string && data.protocol.size() >= 2 && data.protocol.size() <= 40 &&
              data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 8 &&
              data.countryName is string && data.countryName.size() >= 2 && data.countryName.size() <= 80 &&
@@ -100,6 +101,36 @@ service cloud.firestore {
              data.endpointHash is string && data.endpointHash.size() >= 16 && data.endpointHash.size() <= 128 &&
              data.verifiedEndpoint is bool &&
              data.ownershipAttested == true &&
+             (!('cpuCores' in data) || (data.cpuCores is int && data.cpuCores >= 0 && data.cpuCores <= 512)) &&
+             (!('ramGb' in data) || (data.ramGb is int && data.ramGb >= 0 && data.ramGb <= 4096)) &&
+             (!('storageGb' in data) || (data.storageGb is int && data.storageGb >= 0 && data.storageGb <= 100000)) &&
+             (!('storageType' in data) || (data.storageType is string && data.storageType.size() <= 40)) &&
+             (!('networkSpeed' in data) || (data.networkSpeed is string && data.networkSpeed.size() <= 40)) &&
+             (!('trafficAllowance' in data) || (data.trafficAllowance is string && data.trafficAllowance.size() <= 60)) &&
+             (!('datacenterLocation' in data) || (data.datacenterLocation is string && data.datacenterLocation.size() <= 80)) &&
+             (!('virtualizationType' in data) || (data.virtualizationType is string && data.virtualizationType.size() <= 40)) &&
+             (!('availableOs' in data) || (data.availableOs is string && data.availableOs.size() <= 120)) &&
+             (!('rootAccessIncluded' in data) || data.rootAccessIncluded is bool) &&
+             (!('billingPeriod' in data) || (data.billingPeriod is string && data.billingPeriod.size() <= 40)) &&
+             (!('supportDetails' in data) || (data.supportDetails is string && data.supportDetails.size() <= 240)) &&
+             (!('termsOfService' in data) || (data.termsOfService is string && data.termsOfService.size() <= 300)) &&
+             (!('availabilityStatus' in data) || (data.availabilityStatus is string && data.availabilityStatus.size() <= 40)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMarketplaceInquiry(data) {
+      return !('id' in data) &&
+             data.listingId is string && isValidId(data.listingId) &&
+             data.listingTitle is string && data.listingTitle.size() >= 1 && data.listingTitle.size() <= 120 &&
+             data.buyerId is string && data.buyerId.size() >= 1 && data.buyerId.size() <= 128 &&
+             data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80 &&
+             data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
+             data.buyerId != data.sellerId &&
+             data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 120 &&
+             data.message is string && data.message.size() >= 3 && data.message.size() <= 1000 &&
+             data.replyMessage is string && data.replyMessage.size() <= 1000 &&
+             data.status in ['OPEN', 'REPLIED', 'CLOSED'] &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -192,11 +223,18 @@ service cloud.firestore {
                        isValidMarketplaceListing(incoming());
       allow update: if isSignedIn() && isValidId(listingId) &&
                        incoming().sellerId == existing().sellerId &&
-                       incoming().createdAt == existing().createdAt && (
+                       incoming().createdAt == existing().createdAt &&
+                       isValidMarketplaceListing(incoming()) && (
                          (existing().sellerId == request.auth.uid &&
                           incoming().salesCount == existing().salesCount &&
                           incoming().moderationStatus == existing().moderationStatus &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'protocol', 'countryCode', 'countryName', 'city', 'priceCents', 'currency', 'isFree', 'active', 'verifiedEndpoint', 'latencyMs', 'lastTestedAtMs', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'title', 'description', 'category', 'protocol', 'countryCode', 'countryName', 'city',
+                            'priceCents', 'currency', 'isFree', 'active', 'verifiedEndpoint', 'latencyMs', 'lastTestedAtMs',
+                            'cpuCores', 'ramGb', 'storageGb', 'storageType', 'networkSpeed', 'trafficAllowance',
+                            'datacenterLocation', 'virtualizationType', 'availableOs', 'rootAccessIncluded',
+                            'billingPeriod', 'supportDetails', 'termsOfService', 'availabilityStatus', 'updatedAt'
+                          ])) ||
                          (incoming().reportCount == existing().reportCount + 1 &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['reportCount', 'moderationStatus', 'updatedAt'])) ||
                          isAdmin()
@@ -310,6 +348,34 @@ service cloud.firestore {
       allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && isValidId(favId) && incoming().userId == request.auth.uid;
       allow delete: if isSignedIn() && isValidId(favId) && existing().userId == request.auth.uid;
+    }
+
+    match /marketplace_inquiries/{inquiryId} {
+      allow get: if isSignedIn() && isValidId(inquiryId) &&
+        (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.buyerId == request.auth.uid || resource.data.sellerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(inquiryId) &&
+                       incoming().buyerId == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().replyMessage == '' &&
+                       exists(/databases/$(database)/documents/marketplace_listings/$(incoming().listingId)) &&
+                       get(/databases/$(database)/documents/marketplace_listings/$(incoming().listingId)).data.sellerId == incoming().sellerId &&
+                       isValidMarketplaceInquiry(incoming());
+      allow update: if isSignedIn() && isValidId(inquiryId) &&
+                       incoming().listingId == existing().listingId &&
+                       incoming().buyerId == existing().buyerId &&
+                       incoming().sellerId == existing().sellerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidMarketplaceInquiry(incoming()) && (
+                         (existing().sellerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['replyMessage', 'status', 'updatedAt'])) ||
+                         (existing().buyerId == request.auth.uid &&
+                          incoming().status == 'CLOSED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         isAdmin()
+                       );
+      allow delete: if isAdmin();
     }
 
     // 7. Backend-Managed Geo Access Policy & Appeals & Audit Trail

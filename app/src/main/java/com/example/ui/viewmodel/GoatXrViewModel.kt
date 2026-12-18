@@ -2,18 +2,26 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.GoatXrApplication
 import com.example.data.local.ApiSourceEntity
+import com.example.data.local.AppConvertPreferenceEntity
 import com.example.data.local.ApplicationFilterEntity
 import com.example.data.local.BackupMetadataEntity
 import com.example.data.local.ConnectionHistoryEntity
 import com.example.data.local.DnsConfigurationEntity
+import com.example.data.local.FileUploadMetadataEntity
 import com.example.data.local.ImportHistoryEntity
+import com.example.data.local.IpRoutingPreference
+import com.example.data.local.LocalFileMetadataEntity
 import com.example.data.local.MTProtoProfileEntity
 import com.example.data.local.ProxyProfileEntity
+import com.example.data.local.SelectedApplicationEntity
+import com.example.data.local.UserConsentStateEntity
 import com.example.data.local.UserPreferencesSnapshot
+import com.example.data.local.VerifiedConnectionSessionEntity
 import com.example.data.local.VpnProfileEntity
 import com.example.data.local.WebshareAccountEntity
 import com.example.data.model.AppRoutingMode
@@ -24,6 +32,7 @@ import com.example.data.model.ConnectionTelemetry
 import com.example.data.model.ImportPreviewResult
 import com.example.data.model.LauncherIconOption
 import com.example.data.model.MarketplaceCategory
+import com.example.data.model.MarketplaceInquiryDoc
 import com.example.data.model.MarketplaceListingDoc
 import com.example.data.model.MarketplacePurchaseDoc
 import com.example.data.model.MarketplaceReportDoc
@@ -32,6 +41,7 @@ import com.example.data.model.ProtocolType
 import com.example.data.model.SellerPayoutDoc
 import com.example.data.model.SellerProfileDoc
 import com.example.data.model.VerificationStatus
+import com.example.data.model.VpsSpecInput
 import com.example.data.remote.GeoAccessService
 import com.example.data.remote.GeoPolicyDecision
 import com.example.data.remote.LiveServerMonitorPolicy
@@ -39,18 +49,27 @@ import com.example.data.remote.PaymentCheckoutResult
 import com.example.data.remote.PaymentGatewayClient
 import com.example.data.remote.ProfileImportParser
 import com.example.data.remote.ProxyApiScraperService
+import com.example.data.remote.ProxyProviderRepository
 import com.example.data.remote.ProxyTester
 import com.example.data.remote.SingleFlightProbeRegistry
 import com.example.data.remote.WebshareService
+import com.example.data.model.NetworkStatus
+import com.example.data.model.ProxyPingState
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.BackupRepository
 import com.example.data.repository.CommunityRepository
+import com.example.data.repository.FileCenterRepository
+import com.example.data.repository.FileConfigInspectionResult
+import com.example.data.repository.FileImportOutcome
+import com.example.data.repository.HallOfFameSummary
 import com.example.data.repository.MarketplaceRepository
 import com.example.i18n.AppLanguage
 import com.example.i18n.GoatStringsRegistry
 import com.example.security.KeystoreCryptoManager
 import com.example.ui.theme.ThemeConfiguration
 import com.example.util.DevicePackageHelper
+import com.example.util.HallOfFameShareCardGenerator
+import com.example.util.ShareCardAspect
 import com.example.vpn.GoatXrVpnService
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -74,6 +93,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.io.OutputStream
 import java.util.UUID
 
 sealed interface CommunityUiState {
@@ -96,8 +117,11 @@ class GoatXrViewModel @JvmOverloads constructor(
     private val geoService = GeoAccessService(application)
     private val paymentGateway = PaymentGatewayClient()
     private val marketplaceRepo = MarketplaceRepository(application, db, paymentClient = paymentGateway)
-    private val scraper = ProxyApiScraperService()
+    private val proxyProviderRepo = ProxyProviderRepository()
+    private val scraper = ProxyApiScraperService(proxyProviderRepo)
     private val webshareService = WebshareService()
+    private val fileCenterRepo = FileCenterRepository(application, db)
+    private val hallOfFameRepo = app.hallOfFameRepository
 
     val currentUser: StateFlow<FirebaseUser?> = authRepo.observeAuthUser()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -136,6 +160,28 @@ class GoatXrViewModel @JvmOverloads constructor(
 
     val backupHistory: StateFlow<List<BackupMetadataEntity>> = db.backupMetadataDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // --- V8.1 Hall of Fame, File Center & Experimental App Convert Flows ---
+    val hallOfFameSummary: StateFlow<HallOfFameSummary> = hallOfFameRepo.observeSummary()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HallOfFameSummary())
+
+    val hallOfFameSessions: StateFlow<List<VerifiedConnectionSessionEntity>> = hallOfFameRepo.observeSessions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val fileCenterFiles: StateFlow<List<LocalFileMetadataEntity>> = fileCenterRepo.observeFiles()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val fileCenterUploads: StateFlow<List<FileUploadMetadataEntity>> = fileCenterRepo.observeUploadMetadata()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _pendingConfigInspection = MutableStateFlow<FileConfigInspectionResult?>(null)
+    val pendingConfigInspection: StateFlow<FileConfigInspectionResult?> = _pendingConfigInspection.asStateFlow()
+
+    val selectedExperimentalApps: StateFlow<List<SelectedApplicationEntity>> = db.selectedApplicationDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val appConvertPreference: StateFlow<AppConvertPreferenceEntity?> = db.appConvertPreferenceDao().observe()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val communityState: StateFlow<CommunityUiState> = currentUser
         .flatMapLatest { user ->
@@ -179,6 +225,9 @@ class GoatXrViewModel @JvmOverloads constructor(
 
     private val _testingIds = MutableStateFlow<Set<String>>(emptySet())
     val testingIds: StateFlow<Set<String>> = _testingIds.asStateFlow()
+
+    private val _pingingIds = MutableStateFlow<Set<String>>(emptySet())
+    val pingingIds: StateFlow<Set<String>> = _pingingIds.asStateFlow()
 
     private val _importPreview = MutableStateFlow<ImportPreviewResult?>(null)
     val importPreview: StateFlow<ImportPreviewResult?> = _importPreview.asStateFlow()
@@ -229,6 +278,18 @@ class GoatXrViewModel @JvmOverloads constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+    val buyerInquiries: StateFlow<List<MarketplaceInquiryDoc>> = currentUser
+        .flatMapLatest { user ->
+            if (user == null) flowOf(emptyList()) else marketplaceRepo.observeBuyerInquiries(user.uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val sellerInquiries: StateFlow<List<MarketplaceInquiryDoc>> = currentUser
+        .flatMapLatest { user ->
+            if (user == null) flowOf(emptyList()) else marketplaceRepo.observeSellerInquiries(user.uid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val isAdmin: StateFlow<Boolean> = currentUser
         .flatMapLatest { user -> marketplaceRepo.observeIsAdmin(user?.uid) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -256,12 +317,15 @@ class GoatXrViewModel @JvmOverloads constructor(
 
     private val probeRegistry = SingleFlightProbeRegistry()
     private val probeSemaphore = Semaphore(LiveServerMonitorPolicy.MAX_CONCURRENT_PROBES)
+    private var proxyAutoPingJob: kotlinx.coroutines.Job? = null
     private val _lastMonitorRunAt = MutableStateFlow<Long?>(null)
     val lastMonitorRunAt: StateFlow<Long?> = _lastMonitorRunAt.asStateFlow()
     private var lastManualRefreshAt: Long = 0L
 
     val isPaymentBackendConfigured: Boolean
         get() = paymentGateway.isBackendConfigured()
+
+    private fun localizedStrings() = GoatStringsRegistry.resolve(preferences.value.language)
 
     init {
         viewModelScope.launch {
@@ -306,7 +370,7 @@ class GoatXrViewModel @JvmOverloads constructor(
     fun triggerLiveMonitorSweep(forceAll: Boolean = true) {
         val now = System.currentTimeMillis()
         if (forceAll && now - lastManualRefreshAt < LiveServerMonitorPolicy.MANUAL_REFRESH_COOLDOWN_MS) {
-            _statusBanner.value = "Live monitor refresh cooling down — please wait a few seconds."
+            _statusBanner.value = localizedStrings().msgMonitorCooldown
             return
         }
         if (forceAll) lastManualRefreshAt = now
@@ -411,10 +475,11 @@ class GoatXrViewModel @JvmOverloads constructor(
             res.onSuccess { user ->
                 authRepo.updatePreferredLanguage(preferences.value.language.code)
                 refreshGeoPolicy()
-                _statusBanner.value = "Signed in as ${user.displayName ?: user.email ?: "Google User"}"
+                val label = user.displayName ?: user.email ?: localizedStrings().settingsGoogleLinked
+                _statusBanner.value = String.format(localizedStrings().msgSignedInAsFormat, label)
             }.onFailure { err ->
                 if (err !is androidx.credentials.exceptions.GetCredentialCancellationException) {
-                    _statusBanner.value = err.localizedMessage ?: "Google Sign-In failed"
+                    _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
                 }
             }
         }
@@ -426,9 +491,9 @@ class GoatXrViewModel @JvmOverloads constructor(
             val res = authRepo.migrateGuestProfilesToAccount()
             _isBusy.value = false
             res.onSuccess { count ->
-                _statusBanner.value = "Migrated $count local profiles to your Google account."
+                _statusBanner.value = String.format(localizedStrings().msgMigratedProfilesFormat, count)
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Migration failed"
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
             }
         }
     }
@@ -436,7 +501,7 @@ class GoatXrViewModel @JvmOverloads constructor(
     fun signOut(context: Context) {
         viewModelScope.launch {
             authRepo.signOut(context)
-            _statusBanner.value = "Switched to Guest Mode"
+            _statusBanner.value = localizedStrings().msgSwitchedToGuest
         }
     }
 
@@ -446,9 +511,9 @@ class GoatXrViewModel @JvmOverloads constructor(
             val res = authRepo.deleteAccount(context)
             _isBusy.value = false
             res.onSuccess {
-                _statusBanner.value = "Account and synced cloud records deleted."
+                _statusBanner.value = localizedStrings().msgAccountDeleted
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Account deletion failed"
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
             }
         }
     }
@@ -463,7 +528,7 @@ class GoatXrViewModel @JvmOverloads constructor(
         val activeId = prefs.activeProfileId
         val kind = prefs.activeProfileKind ?: "PROXY"
         if (activeId == null) {
-            _statusBanner.value = "Select a proxy or server profile first."
+            _statusBanner.value = localizedStrings().msgSelectProfileFirst
             return
         }
         viewModelScope.launch {
@@ -555,7 +620,7 @@ class GoatXrViewModel @JvmOverloads constructor(
                 lastTestedAt = prev?.lastTestedAt
             )
             db.proxyProfileDao().upsert(entity)
-            _statusBanner.value = "Saved ${entity.name}"
+            _statusBanner.value = String.format(localizedStrings().msgSavedProfileFormat, entity.name)
         }
     }
 
@@ -569,7 +634,7 @@ class GoatXrViewModel @JvmOverloads constructor(
                     createdAt = System.currentTimeMillis()
                 )
             )
-            _statusBanner.value = "Duplicated ${profile.name}"
+            _statusBanner.value = String.format(localizedStrings().msgDuplicatedProfileFormat, profile.name)
         }
     }
 
@@ -597,10 +662,16 @@ class GoatXrViewModel @JvmOverloads constructor(
                 ProxyTester.testProxy(profile)
             }
             val latest = db.proxyProfileDao().getById(profile.id) ?: profile
+            val nextPingState = when {
+                result.latencyMs != null -> ProxyPingState.REACHABLE.name
+                result.networkStatus == NetworkStatus.TIMEOUT -> ProxyPingState.TIMEOUT.name
+                else -> ProxyPingState.FAILED.name
+            }
             db.proxyProfileDao().upsert(
                 latest.copy(
                     verificationStatus = result.status.name,
                     networkStatus = result.networkStatus.name,
+                    pingState = nextPingState,
                     latencyMs = result.latencyMs,
                     lastTestedAt = System.currentTimeMillis()
                 )
@@ -645,7 +716,7 @@ class GoatXrViewModel @JvmOverloads constructor(
                 favorite = prev?.favorite ?: false
             )
             db.vpnProfileDao().upsert(entity)
-            _statusBanner.value = "Saved ${entity.name}"
+            _statusBanner.value = String.format(localizedStrings().msgSavedProfileFormat, entity.name)
         }
     }
 
@@ -722,7 +793,7 @@ class GoatXrViewModel @JvmOverloads constructor(
                 latencyMs = prev?.latencyMs
             )
             db.mtProtoProfileDao().upsert(entity)
-            _statusBanner.value = "Saved MTProto proxy ${entity.name}"
+            _statusBanner.value = String.format(localizedStrings().msgSavedProfileFormat, entity.name)
         }
     }
 
@@ -750,41 +821,154 @@ class GoatXrViewModel @JvmOverloads constructor(
         }
     }
 
-    // --- Free Proxy API & Custom API Manager ---
-    fun refreshApiSource(source: ApiSourceEntity) {
+    // --- Free Proxy API (ProxyScrape + Custom API Manager) & Auto-Ping ---
+    fun refreshAllProxyProviders(forceRefresh: Boolean = true) {
+        cancelProxyAutoPing()
         viewModelScope.launch {
             _isBusy.value = true
-            val result = scraper.fetchFromSource(source)
-            if (result.error == null) {
-                if (source.isBuiltInDefault) {
-                    db.proxyProfileDao().clearNonFavoriteBySource("FREE_PROXY_API")
+            val enabledSources = db.apiSourceDao().getEnabledOnce()
+            val sources = if (enabledSources.isEmpty()) {
+                ProxyProviderRepository.builtInProxyScrapeSources().also { builtIns ->
+                    builtIns.forEach { db.apiSourceDao().upsert(it) }
                 }
-                if (result.proxies.isNotEmpty()) {
-                    db.proxyProfileDao().upsertAll(result.proxies)
+            } else {
+                enabledSources
+            }
+
+            val batch = proxyProviderRepo.refreshProviders(sources, forceRefresh = forceRefresh)
+            val now = System.currentTimeMillis()
+            batch.outcomes.forEach { outcome ->
+                val src = sources.firstOrNull { it.id == outcome.sourceId }
+                if (outcome.error == null && !outcome.skippedDueToCooldown) {
+                    db.proxyProfileDao().clearNonFavoriteBySourceUrl(outcome.sourceUrl)
+                }
+                if (src != null && !outcome.skippedDueToCooldown) {
+                    db.apiSourceDao().upsert(
+                        src.copy(
+                            lastFetchedAt = now,
+                            lastStatusMessage = outcome.statusMessage,
+                            lastEntryCount = if (outcome.error == null) outcome.proxies.size else src.lastEntryCount
+                        )
+                    )
+                }
+            }
+            if (batch.mergedProxies.isNotEmpty()) {
+                db.proxyProfileDao().upsertAll(batch.mergedProxies)
+            }
+            _isBusy.value = false
+            _statusBanner.value = if (batch.failureCount == 0) {
+                "${batch.successCount} kaynaktan ${batch.mergedProxies.size} benzersiz proxy yüklendi"
+            } else {
+                "${batch.successCount} kaynak başarılı, ${batch.failureCount} kaynak başarısız (${batch.mergedProxies.size} proxy)"
+            }
+        }
+    }
+
+    fun refreshApiSource(source: ApiSourceEntity) {
+        cancelProxyAutoPing()
+        viewModelScope.launch {
+            _isBusy.value = true
+            val outcome = proxyProviderRepo.fetchSingleProvider(source)
+            if (outcome.error == null) {
+                db.proxyProfileDao().clearNonFavoriteBySourceUrl(source.url)
+                if (outcome.proxies.isNotEmpty()) {
+                    db.proxyProfileDao().upsertAll(outcome.proxies)
                 }
             }
             db.apiSourceDao().upsert(
                 source.copy(
                     lastFetchedAt = System.currentTimeMillis(),
-                    lastStatusMessage = result.statusMessage,
-                    lastEntryCount = result.proxies.size
+                    lastStatusMessage = outcome.statusMessage,
+                    lastEntryCount = if (outcome.error == null) outcome.proxies.size else source.lastEntryCount
                 )
             )
             _isBusy.value = false
-            _statusBanner.value = "${source.name}: ${result.statusMessage}"
-            if (result.error == null && result.proxies.isNotEmpty()) {
-                launch(Dispatchers.IO) {
-                    val intervalMs = LiveServerMonitorPolicy.clampIntervalSeconds(preferences.value.monitorIntervalSeconds) * 1000L
-                    runMonitorSweep(intervalMs = intervalMs, forceAll = false)
+            _statusBanner.value = "${source.name}: ${outcome.statusMessage}"
+        }
+    }
+
+    fun startProxyAutoPing(proxies: List<ProxyProfileEntity>, forceRefresh: Boolean = false) {
+        proxyAutoPingJob?.cancel()
+        if (proxies.isEmpty()) {
+            _pingingIds.value = emptySet()
+            return
+        }
+        val candidates = proxies
+            .filter { p ->
+                val hasValidHost = p.host.isNotBlank() && p.port in 1..65535
+                val cached = proxyProviderRepo.getCachedPing(p.host, p.port)
+                hasValidHost && (forceRefresh || cached == null)
+            }
+            .take(40)
+        if (candidates.isEmpty()) return
+
+        val pingSemaphore = Semaphore(4)
+        proxyAutoPingJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                coroutineScope {
+                    candidates.map { proxy ->
+                        async {
+                            if (!isActive) return@async
+                            pingSemaphore.withPermit {
+                                if (!isActive) return@withPermit
+                                _pingingIds.value = _pingingIds.value + proxy.id
+                                try {
+                                    val ping = proxyProviderRepo.measureTcpPing(
+                                        host = proxy.host,
+                                        port = proxy.port,
+                                        forceRefresh = forceRefresh
+                                    )
+                                    if (!isActive) return@withPermit
+                                    val latest = db.proxyProfileDao().getById(proxy.id) ?: proxy
+                                    val nextNet = when (ping.pingState) {
+                                        ProxyPingState.REACHABLE -> NetworkStatus.TCP_REACHABLE.name
+                                        ProxyPingState.TIMEOUT -> NetworkStatus.TIMEOUT.name
+                                        ProxyPingState.FAILED -> NetworkStatus.CONNECTION_FAILED.name
+                                        else -> latest.networkStatus
+                                    }
+                                    // Preserve higher protocol verification status if already tested; never promote ping to HANDSHAKE_OK
+                                    val nextVerification = when {
+                                        latest.verificationStatus == VerificationStatus.HANDSHAKE_OK.name ||
+                                            latest.verificationStatus == VerificationStatus.AUTH_OK.name ||
+                                            latest.verificationStatus == VerificationStatus.TUNNEL_VERIFIED.name ->
+                                            latest.verificationStatus
+                                        ping.pingState == ProxyPingState.REACHABLE -> VerificationStatus.PORT_REACHABLE.name
+                                        ping.pingState == ProxyPingState.TIMEOUT || ping.pingState == ProxyPingState.FAILED ->
+                                            VerificationStatus.UNAVAILABLE.name
+                                        else -> latest.verificationStatus
+                                    }
+                                    db.proxyProfileDao().upsert(
+                                        latest.copy(
+                                            pingState = ping.pingState.name,
+                                            latencyMs = ping.latencyMs,
+                                            networkStatus = nextNet,
+                                            verificationStatus = nextVerification,
+                                            lastTestedAt = System.currentTimeMillis()
+                                        )
+                                    )
+                                } finally {
+                                    _pingingIds.value = _pingingIds.value - proxy.id
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
+            } finally {
+                _pingingIds.value = emptySet()
             }
         }
+    }
+
+    fun cancelProxyAutoPing() {
+        proxyAutoPingJob?.cancel()
+        proxyAutoPingJob = null
+        _pingingIds.value = emptySet()
     }
 
     fun saveApiSource(source: ApiSourceEntity) {
         viewModelScope.launch {
             db.apiSourceDao().upsert(source)
-            _statusBanner.value = "Saved API source ${source.name}"
+            _statusBanner.value = String.format(localizedStrings().msgSavedApiSourceFormat, source.name)
         }
     }
 
@@ -949,7 +1133,7 @@ class GoatXrViewModel @JvmOverloads constructor(
                 )
             )
             _importPreview.value = null
-            _statusBanner.value = "Imported $importedCount profiles (inactive until you test/connect)."
+            _statusBanner.value = String.format(localizedStrings().msgImportedProfilesFormat, importedCount)
         }
     }
 
@@ -985,9 +1169,9 @@ class GoatXrViewModel @JvmOverloads constructor(
             )
             _isBusy.value = false
             res.onSuccess {
-                _statusBanner.value = "Published to GoatXr Community (credentials excluded)."
+                _statusBanner.value = localizedStrings().msgCommunityPublished
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Failed to publish server"
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
             }
         }
     }
@@ -1043,7 +1227,7 @@ class GoatXrViewModel @JvmOverloads constructor(
                     )
                 }
             }
-            _statusBanner.value = "Imported ${doc.name} to local library (marked Unverified)."
+            _statusBanner.value = String.format(localizedStrings().msgImportedCommunityFormat, doc.name)
         }
     }
 
@@ -1060,16 +1244,16 @@ class GoatXrViewModel @JvmOverloads constructor(
     fun rateCommunityServer(profileId: String, stars: Int) {
         viewModelScope.launch {
             communityRepo.rateCommunityProfile(profileId, stars)
-                .onSuccess { _statusBanner.value = "Rating submitted ($stars/5)" }
-                .onFailure { _statusBanner.value = it.localizedMessage ?: "Failed to rate" }
+                .onSuccess { _statusBanner.value = String.format(localizedStrings().msgRatedFormat, stars) }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun reportCommunityServer(profileId: String, reason: String, details: String, currentReports: Long) {
         viewModelScope.launch {
             communityRepo.reportCommunityProfile(profileId, reason, details, currentReports)
-                .onSuccess { _statusBanner.value = "Report submitted for moderation review." }
-                .onFailure { _statusBanner.value = it.localizedMessage ?: "Failed to submit report" }
+                .onSuccess { _statusBanner.value = localizedStrings().msgReportSubmitted }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
@@ -1085,7 +1269,7 @@ class GoatXrViewModel @JvmOverloads constructor(
             db.dnsConfigurationDao().clearAllActive()
             db.dnsConfigurationDao().setActive(id)
             GoatXrVpnService.rebuildRoutingIfConnected(app)
-            _statusBanner.value = "Active DNS updated"
+            _statusBanner.value = localizedStrings().msgActiveDnsUpdated
         }
     }
 
@@ -1104,7 +1288,7 @@ class GoatXrViewModel @JvmOverloads constructor(
                     active = false
                 )
             )
-            _statusBanner.value = "Saved DNS configuration"
+            _statusBanner.value = localizedStrings().msgSavedDnsConfig
         }
     }
 
@@ -1157,7 +1341,7 @@ class GoatXrViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             DevicePackageHelper.switchLauncherIcon(app, option)
             prefsRepo.setLauncherIcon(option)
-            _statusBanner.value = "Launcher icon updated to ${option.label}"
+            _statusBanner.value = String.format(localizedStrings().msgLauncherIconUpdatedFormat, option.label)
         }
     }
 
@@ -1179,6 +1363,44 @@ class GoatXrViewModel @JvmOverloads constructor(
         }
     }
 
+    fun setConnectTimeoutMs(timeoutMs: Int) {
+        viewModelScope.launch { prefsRepo.setConnectTimeoutMs(timeoutMs) }
+    }
+
+    fun setReadTimeoutMs(timeoutMs: Int) {
+        viewModelScope.launch { prefsRepo.setReadTimeoutMs(timeoutMs) }
+    }
+
+    fun setRetryCount(count: Int) {
+        viewModelScope.launch { prefsRepo.setRetryCount(count) }
+    }
+
+    fun setRetryDelayMs(delayMs: Int) {
+        viewModelScope.launch { prefsRepo.setRetryDelayMs(delayMs) }
+    }
+
+    fun setMtuPreset(mtu: Int) {
+        viewModelScope.launch {
+            prefsRepo.setMtuPreset(mtu)
+            GoatXrVpnService.rebuildRoutingIfConnected(app)
+        }
+    }
+
+    fun setIpRoutingPreference(pref: IpRoutingPreference) {
+        viewModelScope.launch {
+            prefsRepo.setIpRoutingPreference(pref)
+            GoatXrVpnService.rebuildRoutingIfConnected(app)
+        }
+    }
+
+    fun setAutoReconnect(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoReconnect(enabled) }
+    }
+
+    fun setDnsFallbackChainEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setDnsFallbackChainEnabled(enabled) }
+    }
+
     suspend fun buildEncryptedExportEnvelope(): Pair<String, Int> = backupRepo.buildEncryptedBackupEnvelope()
 
     fun restoreEncryptedBackup(content: String) {
@@ -1187,9 +1409,9 @@ class GoatXrViewModel @JvmOverloads constructor(
             val res = backupRepo.restoreFromEncryptedEnvelope(content)
             _isBusy.value = false
             res.onSuccess { count ->
-                _statusBanner.value = "Restored $count items from encrypted backup."
+                _statusBanner.value = String.format(localizedStrings().msgRestoredBackupFormat, count)
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Restore failed"
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
             }
         }
     }
@@ -1200,9 +1422,9 @@ class GoatXrViewModel @JvmOverloads constructor(
             val res = backupRepo.uploadEncryptedCloudBackup()
             _isBusy.value = false
             res.onSuccess { count ->
-                _statusBanner.value = "Encrypted backup synced ($count items)."
+                _statusBanner.value = String.format(localizedStrings().msgSyncedBackupFormat, count)
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Cloud backup failed"
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
             }
         }
     }
@@ -1213,9 +1435,9 @@ class GoatXrViewModel @JvmOverloads constructor(
             val res = backupRepo.restoreFromEncryptedCloudBackup()
             _isBusy.value = false
             res.onSuccess { count ->
-                _statusBanner.value = "Restored $count items from encrypted cloud backup."
+                _statusBanner.value = String.format(localizedStrings().msgRestoredBackupFormat, count)
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Cloud restore failed"
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
             }
         }
     }
@@ -1223,14 +1445,14 @@ class GoatXrViewModel @JvmOverloads constructor(
     fun clearConnectionHistory() {
         viewModelScope.launch {
             db.connectionHistoryDao().clearAll()
-            _statusBanner.value = "Connection history cleared"
+            _statusBanner.value = localizedStrings().msgHistoryCleared
         }
     }
 
     fun clearFreeProxyCache() {
         viewModelScope.launch {
             db.proxyProfileDao().clearFreeProxyCache()
-            _statusBanner.value = "Local free proxy cache cleared"
+            _statusBanner.value = localizedStrings().msgFreeProxyCacheCleared
         }
     }
 
@@ -1249,20 +1471,47 @@ class GoatXrViewModel @JvmOverloads constructor(
         isFree: Boolean,
         active: Boolean,
         ownershipAttested: Boolean,
-        secretConfigRaw: String
+        secretConfigRaw: String,
+        vpsSpecs: VpsSpecInput? = null
     ) {
         viewModelScope.launch {
             _isBusy.value = true
             val res = marketplaceRepo.createOrUpdateListing(
                 existingId, title, description, category, protocol,
                 countryCode, countryName, city, priceCents, currency,
-                isFree, active, ownershipAttested, secretConfigRaw
+                isFree, active, ownershipAttested, secretConfigRaw, vpsSpecs
             )
             _isBusy.value = false
             res.onSuccess {
-                _statusBanner.value = if (existingId == null) "Marketplace listing published." else "Marketplace listing updated."
+                _statusBanner.value = if (existingId == null) localizedStrings().msgListingPublished else localizedStrings().msgListingUpdated
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Failed to save listing"
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
+            }
+        }
+    }
+
+    fun sendMarketplaceInquiry(listing: MarketplaceListingDoc, subject: String, message: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = marketplaceRepo.sendMarketplaceInquiry(listing, subject, message)
+            _isBusy.value = false
+            res.onSuccess {
+                _statusBanner.value = "${localizedStrings().mktSendInquiryBtn}: OK"
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
+            }
+        }
+    }
+
+    fun replyMarketplaceInquiry(inquiry: MarketplaceInquiryDoc, replyText: String, closeInquiry: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = marketplaceRepo.replyMarketplaceInquiry(inquiry, replyText, closeInquiry)
+            _isBusy.value = false
+            res.onSuccess {
+                _statusBanner.value = "${localizedStrings().mktInquiriesTitle}: OK"
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
             }
         }
     }
@@ -1270,22 +1519,22 @@ class GoatXrViewModel @JvmOverloads constructor(
     fun toggleListingActive(listing: MarketplaceListingDoc) {
         viewModelScope.launch {
             marketplaceRepo.toggleListingActive(listing)
-                .onFailure { _statusBanner.value = it.localizedMessage ?: "Failed to toggle listing" }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun deleteMarketplaceListing(listingId: String) {
         viewModelScope.launch {
             marketplaceRepo.deleteListing(listingId)
-                .onSuccess { _statusBanner.value = "Listing deleted." }
-                .onFailure { _statusBanner.value = it.localizedMessage ?: "Failed to delete listing" }
+                .onSuccess { _statusBanner.value = localizedStrings().msgListingDeleted }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun toggleMarketplaceFavorite(listingId: String, currentlyFav: Boolean) {
         viewModelScope.launch {
             marketplaceRepo.toggleFavorite(listingId, currentlyFav)
-                .onFailure { _statusBanner.value = it.localizedMessage ?: "Failed to update favorite" }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
@@ -1300,12 +1549,12 @@ class GoatXrViewModel @JvmOverloads constructor(
             _isBusy.value = false
             res.onSuccess { checkout ->
                 if (listing.isFree || listing.priceCents == 0L) {
-                    _statusBanner.value = "Free profile unlocked in Buyer Hub."
+                    _statusBanner.value = localizedStrings().msgFreeUnlocked
                 } else {
                     _pendingCheckoutRedirect.value = checkout
                 }
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Purchase initiation failed"
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
             }
         }
     }
@@ -1316,9 +1565,9 @@ class GoatXrViewModel @JvmOverloads constructor(
             val res = marketplaceRepo.deliverPurchasedProfileToLocal(purchase)
             _isBusy.value = false
             res.onSuccess { count ->
-                _statusBanner.value = "Delivered $count verified profile(s) into GoatXr."
+                _statusBanner.value = String.format(localizedStrings().msgImportedProfilesFormat, count)
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Delivery failed"
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
             }
         }
     }
@@ -1326,24 +1575,24 @@ class GoatXrViewModel @JvmOverloads constructor(
     fun requestRefundOrDispute(purchaseId: String, reason: String) {
         viewModelScope.launch {
             marketplaceRepo.requestRefundOrDispute(purchaseId, reason)
-                .onSuccess { _statusBanner.value = "Dispute / refund request logged." }
-                .onFailure { _statusBanner.value = it.localizedMessage ?: "Request failed" }
+                .onSuccess { _statusBanner.value = localizedStrings().msgDisputeLogged }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun submitMarketplaceReview(purchase: MarketplacePurchaseDoc, stars: Int, comment: String) {
         viewModelScope.launch {
             marketplaceRepo.submitSellerReview(purchase, stars, comment)
-                .onSuccess { _statusBanner.value = "Review submitted." }
-                .onFailure { _statusBanner.value = it.localizedMessage ?: "Review failed" }
+                .onSuccess { _statusBanner.value = localizedStrings().msgReviewSubmitted }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun reportMarketplaceListing(listing: MarketplaceListingDoc, reason: String, details: String) {
         viewModelScope.launch {
             marketplaceRepo.reportListing(listing, reason, details)
-                .onSuccess { _statusBanner.value = "Listing reported for review." }
-                .onFailure { _statusBanner.value = it.localizedMessage ?: "Report failed" }
+                .onSuccess { _statusBanner.value = localizedStrings().msgReportSubmitted }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
@@ -1365,9 +1614,9 @@ class GoatXrViewModel @JvmOverloads constructor(
             _isBusy.value = false
             res.onSuccess {
                 refreshGeoPolicy()
-                _statusBanner.value = "Geo policy & fee rules saved."
+                _statusBanner.value = localizedStrings().msgGeoPolicySaved
             }.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Failed to save policy"
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
             }
         }
     }
@@ -1375,16 +1624,242 @@ class GoatXrViewModel @JvmOverloads constructor(
     fun adminModerateListing(listingId: String, status: String, active: Boolean) {
         viewModelScope.launch {
             marketplaceRepo.adminModerateListing(listingId, status, active)
-                .onSuccess { _statusBanner.value = "Moderation updated: $status" }
-                .onFailure { _statusBanner.value = it.localizedMessage ?: "Moderation failed" }
+                .onSuccess { _statusBanner.value = String.format(localizedStrings().msgModerationUpdatedFormat, status) }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
         }
     }
 
     fun adminResolveReport(reportId: String, nextStatus: String) {
         viewModelScope.launch {
             marketplaceRepo.adminResolveReport(reportId, nextStatus)
-                .onSuccess { _statusBanner.value = "Report marked $nextStatus" }
-                .onFailure { _statusBanner.value = it.localizedMessage ?: "Failed to update report" }
+                .onSuccess { _statusBanner.value = String.format(localizedStrings().msgReportMarkedFormat, nextStatus) }
+                .onFailure { _statusBanner.value = it.localizedMessage ?: localizedStrings().offlineError }
+        }
+    }
+
+    // --- V8.1 File Center Actions ---
+    fun inspectFileCenterConfig(uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val existingKeys = withContext(Dispatchers.IO) { buildExistingKeys() }
+            val outcome = fileCenterRepo.inspectConfigFromSafUri(uri, existingKeys)
+            _isBusy.value = false
+            when (outcome) {
+                is FileImportOutcome.InspectedConfig -> _pendingConfigInspection.value = outcome.inspection
+                is FileImportOutcome.Rejected -> _statusBanner.value = outcome.reason
+                else -> Unit
+            }
+        }
+    }
+
+    fun confirmSaveFileCenterConfig(inspection: FileConfigInspectionResult) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = fileCenterRepo.confirmAndSaveInspectedConfig(
+                inspection = inspection,
+                cloudOptInRequested = preferences.value.fileCenterCloudAttachmentEnabled
+            )
+            _isBusy.value = false
+            _pendingConfigInspection.value = null
+            res.onSuccess { savedProfiles ->
+                _statusBanner.value = String.format(localizedStrings().msgImportedProfilesFormat, savedProfiles)
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
+            }
+        }
+    }
+
+    fun dismissFileCenterConfig() {
+        _pendingConfigInspection.value = null
+    }
+
+    fun importFileCenterAttachment(uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val outcome = fileCenterRepo.importAttachmentFromSafUri(
+                uri = uri,
+                cloudOptInRequested = preferences.value.fileCenterCloudAttachmentEnabled
+            )
+            _isBusy.value = false
+            when (outcome) {
+                is FileImportOutcome.SavedAttachment -> _statusBanner.value = "${outcome.entity.displayName} (SHA-256 OK)"
+                is FileImportOutcome.DuplicateSkipped -> _statusBanner.value = "${outcome.existingName} (SHA-256 duplicate)"
+                is FileImportOutcome.Rejected -> _statusBanner.value = outcome.reason
+                else -> Unit
+            }
+        }
+    }
+
+    fun renameFileCenterItem(fileId: String, newName: String) {
+        viewModelScope.launch {
+            fileCenterRepo.renameFile(fileId, newName)
+        }
+    }
+
+    fun deleteFileCenterItem(fileId: String) {
+        viewModelScope.launch {
+            fileCenterRepo.deleteFile(fileId)
+        }
+    }
+
+    fun exportFileCenterItem(fileId: String, outputStream: OutputStream) {
+        viewModelScope.launch {
+            val res = fileCenterRepo.exportFileToSafStream(fileId, outputStream)
+            res.onSuccess {
+                _statusBanner.value = localizedStrings().v81.fileExportSafBtn + ": OK"
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
+            }
+        }
+    }
+
+    fun setFileCenterCloudAttachmentEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setFileCenterCloudAttachmentEnabled(enabled)
+            if (enabled) {
+                _statusBanner.value = localizedStrings().v81.fileCloudBlazeNotice
+            }
+        }
+    }
+
+    // --- V8.1 Hall of Fame Actions ---
+    fun setHallOfFameNeutralLabels(neutral: Boolean) {
+        viewModelScope.launch { prefsRepo.setHallOfFameNeutralLabels(neutral) }
+    }
+
+    fun setHallOfFameNickname(nickname: String) {
+        viewModelScope.launch { prefsRepo.setHallOfFameShareNickname(nickname) }
+    }
+
+    fun shareHallOfFameCard(context: Context, aspect: ShareCardAspect) {
+        viewModelScope.launch {
+            val summary = hallOfFameSummary.value
+            val snapshot = preferences.value
+            val tier = summary.highestUnlocked
+            val payload = HallOfFameShareCardGenerator.buildPrivacySafePayload(
+                aspect = aspect,
+                tier = tier,
+                totalVerifiedSeconds = summary.totalVerifiedSeconds,
+                verifiedSessionCount = summary.verifiedSessionCount,
+                useNeutralLabels = snapshot.hallOfFameNeutralLabels,
+                nickname = snapshot.hallOfFameShareNickname,
+                language = snapshot.language
+            )
+            val shareIntentRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = HallOfFameShareCardGenerator.renderPngFile(context, payload)
+                    HallOfFameShareCardGenerator.buildShareIntent(context, file, payload.tierTitle)
+                }
+            }
+            shareIntentRes.onSuccess { intent ->
+                runCatching { context.startActivity(intent) }
+                    .onFailure { err -> _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError }
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: localizedStrings().offlineError
+            }
+        }
+    }
+
+    // --- V8.1 Experimental App Convert Lab Actions ---
+    fun refreshExperimentalApps() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = db.selectedApplicationDao().observeAll().let {
+                db.selectedApplicationDao().getSelectedOnce().map { app -> app.packageName }.toSet()
+            }
+            val mode = preferences.value.experimentalAppRoutingMode.name
+            val scanned = DevicePackageHelper.queryLaunchableApps(app, existing).map { entry ->
+                val compat = if (entry.categoryGroup == "BROWSER") {
+                    "SCOPED_HTTP_PROXY"
+                } else {
+                    "HTTP_BYPASS_POSSIBLE"
+                }
+                SelectedApplicationEntity(
+                    packageName = entry.packageName,
+                    appLabel = entry.appName,
+                    category = entry.categoryGroup,
+                    routingMode = mode,
+                    compatibilityStatus = compat,
+                    selected = entry.selected
+                )
+            }
+            db.selectedApplicationDao().upsertAll(scanned)
+        }
+    }
+
+    fun toggleExperimentalApp(item: SelectedApplicationEntity) {
+        viewModelScope.launch {
+            db.selectedApplicationDao().upsert(
+                item.copy(selected = !item.selected, updatedAtMs = System.currentTimeMillis())
+            )
+            if (preferences.value.experimentalModeEnabled && preferences.value.experimentalDisclosureAccepted) {
+                GoatXrVpnService.rebuildRoutingIfConnected(app)
+            }
+        }
+    }
+
+    fun setExperimentalRoutingMode(mode: AppRoutingMode) {
+        viewModelScope.launch {
+            prefsRepo.setExperimentalAppRoutingMode(mode)
+            val prev = db.appConvertPreferenceDao().getOnce() ?: AppConvertPreferenceEntity()
+            db.appConvertPreferenceDao().upsert(
+                prev.copy(routingMode = mode.name, lastUpdatedAtMs = System.currentTimeMillis())
+            )
+            if (preferences.value.experimentalModeEnabled && preferences.value.experimentalDisclosureAccepted) {
+                GoatXrVpnService.rebuildRoutingIfConnected(app)
+            }
+        }
+    }
+
+    fun acceptExperimentalDisclosureAndEnable() {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            prefsRepo.setExperimentalDisclosureAccepted(true)
+            prefsRepo.setExperimentalModeEnabled(true)
+            db.userConsentStateDao().upsert(
+                UserConsentStateEntity(
+                    consentKey = "APP_CONVERT_EXPERIMENTAL_V81",
+                    accepted = true,
+                    acceptedVersion = "8.1",
+                    acceptedAtMs = now
+                )
+            )
+            val mode = preferences.value.experimentalAppRoutingMode.name
+            db.appConvertPreferenceDao().upsert(
+                AppConvertPreferenceEntity(
+                    experimentalModeEnabled = true,
+                    riskAcceptedAtMs = now,
+                    routingMode = mode,
+                    lastUpdatedAtMs = now
+                )
+            )
+            GoatXrVpnService.rebuildRoutingIfConnected(app)
+        }
+    }
+
+    fun setExperimentalModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled && !preferences.value.experimentalDisclosureAccepted) return@launch
+            prefsRepo.setExperimentalModeEnabled(enabled)
+            val prev = db.appConvertPreferenceDao().getOnce() ?: AppConvertPreferenceEntity()
+            db.appConvertPreferenceDao().upsert(
+                prev.copy(
+                    experimentalModeEnabled = enabled,
+                    routingMode = preferences.value.experimentalAppRoutingMode.name,
+                    lastUpdatedAtMs = System.currentTimeMillis()
+                )
+            )
+            GoatXrVpnService.rebuildRoutingIfConnected(app)
+        }
+    }
+
+    fun useStandardProxyMode() {
+        viewModelScope.launch {
+            prefsRepo.setExperimentalModeEnabled(false)
+            val prev = db.appConvertPreferenceDao().getOnce() ?: AppConvertPreferenceEntity()
+            db.appConvertPreferenceDao().upsert(
+                prev.copy(experimentalModeEnabled = false, lastUpdatedAtMs = System.currentTimeMillis())
+            )
+            GoatXrVpnService.rebuildRoutingIfConnected(app)
         }
     }
 }

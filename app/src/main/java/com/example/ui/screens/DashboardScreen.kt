@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -44,6 +45,10 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,6 +86,7 @@ import com.example.data.local.VpnProfileEntity
 import com.example.data.model.CityBackgroundMode
 import com.example.data.model.ConnectionState
 import com.example.data.model.ConnectionTelemetry
+import com.example.data.model.DiagnosticRecoveryAction
 import com.example.data.remote.CityVisualCatalog
 import com.example.data.remote.GeoPolicyDecision
 import com.example.i18n.LocalGoatStrings
@@ -114,10 +120,13 @@ fun DashboardScreen(
     onOpenMarketplace: () -> Unit,
     onOpenProxyHub: () -> Unit,
     onOpenProtocols: () -> Unit,
+    onOpenServers: () -> Unit = {},
+    onOpenConnectionLab: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenAccount: () -> Unit,
     onOpenVip: () -> Unit,
-    onChangeCityBgMode: (CityBackgroundMode) -> Unit
+    onChangeCityBgMode: (CityBackgroundMode) -> Unit,
+    onDiagnosticRecovery: (DiagnosticRecoveryAction) -> Unit = {}
 ) {
     val tokens = LocalGoatTokens.current
     val strings = LocalGoatStrings.current
@@ -148,10 +157,17 @@ fun DashboardScreen(
         selectedVpn != null -> selectedVpn.protocol
         else -> strings.selectProfilePrompt
     }
-    val isExitVerified = telemetry.state == ConnectionState.CONNECTED && telemetry.publicIp.isNotBlank()
+    val isTunnelConnected = telemetry.state == ConnectionState.CONNECTED
+    val isExitVerified = isTunnelConnected && telemetry.exitIpVerified && telemetry.publicIp.isNotBlank()
     val activeCountryCode = telemetry.countryCode.ifBlank { selectedProxy?.countryCode ?: selectedVpn?.countryCode ?: "UN" }
-    val activeCountryName = telemetry.countryName.ifBlank { selectedProxy?.countryName ?: selectedVpn?.countryName ?: strings.valueUnknown }
-    val activeCity = telemetry.cityName.ifBlank { selectedProxy?.city ?: selectedVpn?.city ?: strings.valueUnknown }
+    val rawCountryName = telemetry.countryName.ifBlank { selectedProxy?.countryName ?: selectedVpn?.countryName.orEmpty() }
+    val activeCountryName = if (rawCountryName.isBlank() || rawCountryName.equals("Unknown", ignoreCase = true)) {
+        strings.valueUnknown
+    } else rawCountryName
+    val rawCity = telemetry.cityName.ifBlank { selectedProxy?.city ?: selectedVpn?.city.orEmpty() }
+    val activeCity = if (rawCity.isBlank() || rawCity.equals("Unknown", ignoreCase = true)) {
+        strings.valueUnknown
+    } else rawCity
 
     val stateLabel = when (telemetry.state) {
         ConnectionState.DISCONNECTED -> strings.stateDisconnected
@@ -307,11 +323,86 @@ fun DashboardScreen(
                         color = tokens.cardSecondaryContentColor
                     )
                     Spacer(Modifier.height(6.dp))
+                    val displayDetail = when {
+                        telemetry.statusDetail.isBlank() ||
+                            telemetry.statusDetail == "Select a verified profile or configure your own server." ->
+                            strings.statusDefaultSelectPrompt
+                        else -> telemetry.statusDetail
+                    }
                     Text(
-                        text = telemetry.statusDetail,
+                        text = displayDetail,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (telemetry.state == ConnectionState.CONNECTION_ERROR) CrimsonAlert else tokens.cardSecondaryContentColor
                     )
+                    if (telemetry.state == ConnectionState.CONNECTED && telemetry.isPartialRelay) {
+                        Spacer(Modifier.height(8.dp))
+                        StatusBadge(
+                            text = telemetry.relayScopeSummary.ifBlank { strings.diagHonestRelayBadge },
+                            color = AmberWarn
+                        )
+                    }
+                    if (isTunnelConnected && !isExitVerified) {
+                        Spacer(Modifier.height(6.dp))
+                        StatusBadge(
+                            text = strings.connectedExitIpUnverified,
+                            color = CyanElectric
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = strings.connectedExitIpUnverifiedNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.cardSecondaryContentColor
+                        )
+                    }
+                }
+            }
+        }
+
+        // Structured Connection Diagnostic Card on Error
+        if (telemetry.state == ConnectionState.CONNECTION_ERROR && telemetry.errorCategory != null) {
+            item {
+                val category = telemetry.errorCategory
+                GoatGlassCard(
+                    modifier = Modifier
+                        .widthIn(max = 640.dp)
+                        .testTag("connection_diagnostic_card"),
+                    highlightBorder = CrimsonAlert.copy(alpha = 0.65f)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = category.localizedTitle(prefs.language),
+                            tint = CrimsonAlert,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = category.localizedTitle(prefs.language),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = CrimsonAlert
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = telemetry.statusDetail.ifBlank {
+                            category.localizedExplanation(
+                                language = prefs.language,
+                                isExitRestriction = telemetry.isExitCountryRestriction
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.cardContentColor
+                    )
+                    if (category.defaultRecoveryAction != DiagnosticRecoveryAction.NONE) {
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = { onDiagnosticRecovery(category.defaultRecoveryAction) },
+                            colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
+                            modifier = Modifier.testTag("diagnostic_recovery_button")
+                        ) {
+                            Text("${strings.diagRecoveryActionLabel}: ${category.localizedRecoveryLabel(prefs.language)}")
+                        }
+                    }
                 }
             }
         }
@@ -324,16 +415,18 @@ fun DashboardScreen(
                 CityBackgroundMode.SERVER_CITY -> visual?.serverCityImageUrl ?: visual?.capitalImageUrl
             }
             val capitalName = visual?.capitalCity ?: activeCity.takeIf { it != strings.valueUnknown } ?: strings.valueUnknown
-            val headlineText = if (isExitVerified) {
-                String.format(strings.connectedToFormat, capitalName, activeCountryName)
-            } else {
-                "$activeCity, $activeCountryName"
+            val headlineText = when {
+                isExitVerified -> String.format(strings.connectedToFormat, capitalName, activeCountryName)
+                isTunnelConnected -> strings.connectedExitIpUnverified
+                else -> "$activeCity, $activeCountryName"
             }
-            val subText = if (isExitVerified) {
-                "${strings.vpnExitBadge} • ${strings.physicalVsExitNote}"
-            } else {
-                val physicalCountry = (geoDecision as? GeoPolicyDecision.Allowed)?.detectedCountryCode ?: strings.valueUnknown
-                "${strings.labelPublicIp}: ${strings.valueUnknown} ($physicalCountry)"
+            val subText = when {
+                isExitVerified -> "${strings.vpnExitBadge} • ${strings.physicalVsExitNote}"
+                isTunnelConnected -> strings.connectedExitIpUnverifiedNote
+                else -> {
+                    val physicalCountry = (geoDecision as? GeoPolicyDecision.Allowed)?.detectedCountryCode ?: strings.valueUnknown
+                    "${strings.labelPublicIp}: ${strings.valueUnknown} ($physicalCountry)"
+                }
             }
 
             GoatGlassCard(
@@ -456,14 +549,18 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.Public,
                         label = strings.labelPublicIp,
-                        value = if (isExitVerified) telemetry.publicIp else strings.valueUnknown,
+                        value = when {
+                            isExitVerified -> telemetry.publicIp
+                            isTunnelConnected -> strings.connectedExitIpUnverified
+                            else -> strings.valueUnknown
+                        },
                         tint = CyanElectric
                     )
                     TelemetryTile(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.Shield,
                         label = strings.labelTunnelSecurity,
-                        value = if (isExitVerified) telemetry.encryptionSummary else strings.stateDisconnected,
+                        value = if (isTunnelConnected) telemetry.encryptionSummary else strings.stateDisconnected,
                         tint = TurquoiseVivid
                     )
                 }
@@ -475,14 +572,14 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.ArrowDownward,
                         label = strings.labelDownloadSpeed,
-                        value = if (isExitVerified) formatRate(telemetry.downloadBytesPerSec) else "0 B/s",
+                        value = if (isTunnelConnected) formatRate(telemetry.downloadBytesPerSec) else "0 B/s",
                         tint = EmeraldSafe
                     )
                     TelemetryTile(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.ArrowUpward,
                         label = strings.labelUploadSpeed,
-                        value = if (isExitVerified) formatRate(telemetry.uploadBytesPerSec) else "0 B/s",
+                        value = if (isTunnelConnected) formatRate(telemetry.uploadBytesPerSec) else "0 B/s",
                         tint = VioletAura
                     )
                 }
@@ -494,16 +591,19 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.Speed,
                         label = strings.labelSessionActivity,
-                        value = if (isExitVerified) {
+                        value = if (isTunnelConnected) {
                             "↓ ${formatBytes(telemetry.totalDownBytes)} • ↑ ${formatBytes(telemetry.totalUpBytes)}"
                         } else strings.valueIdle,
                         tint = MaterialTheme.colorScheme.primary
                     )
+                    val displayDns = if (telemetry.dnsSummary.isBlank() || telemetry.dnsSummary == "System Default") {
+                        strings.dnsSystemDefault
+                    } else telemetry.dnsSummary
                     TelemetryTile(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.Timer,
                         label = strings.labelDnsResolver,
-                        value = telemetry.dnsSummary,
+                        value = displayDns,
                         tint = AmberWarn
                     )
                 }
@@ -547,6 +647,22 @@ fun DashboardScreen(
                         title = strings.navProtocols,
                         tint = VioletAura,
                         onClick = onOpenProtocols
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickAccessTile(
+                        modifier = Modifier.weight(1f).testTag("quick_access_servers"),
+                        icon = Icons.Rounded.Dns,
+                        title = strings.navServers,
+                        tint = CyanElectric,
+                        onClick = onOpenServers
+                    )
+                    QuickAccessTile(
+                        modifier = Modifier.weight(1f).testTag("quick_access_connection_lab"),
+                        icon = Icons.Rounded.Tune,
+                        title = strings.setRouteLabTitle,
+                        tint = AmberWarn,
+                        onClick = onOpenConnectionLab
                     )
                 }
             }

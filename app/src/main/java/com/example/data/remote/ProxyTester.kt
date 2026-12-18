@@ -3,6 +3,8 @@ package com.example.data.remote
 import android.util.Base64
 import com.example.data.local.MTProtoProfileEntity
 import com.example.data.local.ProxyProfileEntity
+import com.example.data.model.ConnectionErrorCategory
+import com.example.data.model.ConnectionErrorClassifier
 import com.example.data.model.NetworkStatus
 import com.example.data.model.VerificationStatus
 import com.example.security.KeystoreCryptoManager
@@ -13,8 +15,10 @@ import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -29,7 +33,8 @@ data class ProxyProbeResult(
         VerificationStatus.PORT_REACHABLE -> NetworkStatus.TCP_REACHABLE
         VerificationStatus.UNAVAILABLE -> NetworkStatus.CONNECTION_FAILED
         VerificationStatus.UNCHECKED -> NetworkStatus.UNKNOWN
-    }
+    },
+    val errorCategory: ConnectionErrorCategory? = null
 )
 
 /**
@@ -42,54 +47,116 @@ object ProxyTester {
 
     suspend fun testProxy(
         profile: ProxyProfileEntity,
-        socketProtector: ((Socket) -> Boolean)? = null
+        socketProtector: ((Socket) -> Boolean)? = null,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+        retryCount: Int = 0,
+        retryDelayMs: Int = 750
     ): ProxyProbeResult = withContext(Dispatchers.IO) {
         if (profile.host.isBlank() || profile.port !in 1..65535) {
             return@withContext ProxyProbeResult(
                 status = VerificationStatus.UNAVAILABLE,
                 latencyMs = null,
                 detail = "Invalid host or port",
-                networkStatus = NetworkStatus.CONNECTION_FAILED
+                networkStatus = NetworkStatus.CONNECTION_FAILED,
+                errorCategory = ConnectionErrorCategory.INVALID_PROXY_CONFIG
             )
         }
         val password = KeystoreCryptoManager.decrypt(profile.encryptedPassword)
-        val start = System.currentTimeMillis()
-        val socket = Socket()
-        try {
-            socketProtector?.invoke(socket)
-            socket.connect(InetSocketAddress(profile.host, profile.port), CONNECT_TIMEOUT_MS)
-            socket.soTimeout = READ_TIMEOUT_MS
-            val tcpLatency = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
+        val totalAttempts = (retryCount.coerceIn(0, 5) + 1)
+        var lastFailure: ProxyProbeResult? = null
 
-            return@withContext when (profile.protocol.uppercase()) {
-                "SOCKS5" -> probeSocks5(socket, profile.username, password, tcpLatency)
-                "SOCKS4" -> probeSocks4(socket, profile.sock4UserId, tcpLatency)
-                "HTTP" -> probeHttpConnect(socket, profile.username, password, tcpLatency, isTls = false, host = profile.host)
-                "HTTPS" -> probeHttpConnect(socket, profile.username, password, tcpLatency, isTls = true, host = profile.host)
-                else -> ProxyProbeResult(
-                    status = VerificationStatus.PORT_REACHABLE,
-                    latencyMs = tcpLatency,
-                    detail = "TCP reachable ($tcpLatency ms)",
-                    networkStatus = NetworkStatus.TCP_REACHABLE
+        for (attempt in 0 until totalAttempts) {
+            val start = System.currentTimeMillis()
+            val socket = Socket()
+            try {
+                com.example.vpn.SocketFdInitializer.ensureTcpFd(socket, readTimeoutMs)
+                if (socketProtector != null && !socketProtector.invoke(socket)) {
+                    // CRITICAL: Never retry or fall back to unprotected socket
+                    runCatching { socket.close() }
+                    return@withContext ProxyProbeResult(
+                        status = VerificationStatus.UNAVAILABLE,
+                        latencyMs = null,
+                        detail = "VpnService.protect() returned false on upstream proxy socket",
+                        networkStatus = NetworkStatus.CONNECTION_FAILED,
+                        errorCategory = ConnectionErrorCategory.SOCKET_PROTECTION_FAILURE
+                    )
+                }
+                socket.connect(InetSocketAddress(profile.host, profile.port), connectTimeoutMs.coerceIn(1000, 20000))
+                socket.soTimeout = readTimeoutMs.coerceIn(1000, 25000)
+                val tcpLatency = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
+
+                val result = when (profile.protocol.uppercase()) {
+                    "SOCKS5" -> probeSocks5(socket, profile.username, password, tcpLatency)
+                    "SOCKS4" -> probeSocks4(socket, profile.sock4UserId, tcpLatency)
+                    "HTTP" -> probeHttpConnect(socket, profile.username, password, tcpLatency, isTls = false, host = profile.host)
+                    "HTTPS" -> probeHttpConnect(socket, profile.username, password, tcpLatency, isTls = true, host = profile.host)
+                    else -> ProxyProbeResult(
+                        status = VerificationStatus.PORT_REACHABLE,
+                        latencyMs = tcpLatency,
+                        detail = "TCP reachable ($tcpLatency ms)",
+                        networkStatus = NetworkStatus.TCP_REACHABLE
+                    )
+                }
+                if (result.errorCategory == null || !result.errorCategory.retryable || attempt == totalAttempts - 1) {
+                    return@withContext result
+                }
+                lastFailure = result
+            } catch (e: SocketTimeoutException) {
+                lastFailure = ProxyProbeResult(
+                    status = VerificationStatus.UNAVAILABLE,
+                    latencyMs = null,
+                    detail = "Connection timed out after ${connectTimeoutMs}ms",
+                    networkStatus = NetworkStatus.TIMEOUT,
+                    errorCategory = ConnectionErrorCategory.CONNECTION_TIMEOUT
                 )
+            } catch (e: UnknownHostException) {
+                lastFailure = ProxyProbeResult(
+                    status = VerificationStatus.UNAVAILABLE,
+                    latencyMs = null,
+                    detail = e.localizedMessage ?: "DNS resolution failed",
+                    networkStatus = NetworkStatus.CONNECTION_FAILED,
+                    errorCategory = ConnectionErrorCategory.DNS_RESOLUTION_FAILURE
+                )
+            } catch (e: SSLException) {
+                return@withContext ProxyProbeResult(
+                    status = VerificationStatus.UNAVAILABLE,
+                    latencyMs = null,
+                    detail = e.localizedMessage ?: "TLS handshake or certificate verification failed",
+                    networkStatus = NetworkStatus.CONNECTION_FAILED,
+                    errorCategory = ConnectionErrorCategory.TLS_CERTIFICATE_FAILURE
+                )
+            } catch (e: Exception) {
+                val diag = ConnectionErrorClassifier.classify(
+                    throwable = e,
+                    detail = e.localizedMessage ?: "Connection failed"
+                )
+                lastFailure = ProxyProbeResult(
+                    status = VerificationStatus.UNAVAILABLE,
+                    latencyMs = null,
+                    detail = diag.detail.ifBlank { "Connection failed" },
+                    networkStatus = NetworkStatus.CONNECTION_FAILED,
+                    errorCategory = diag.category
+                )
+                if (!diag.category.retryable) {
+                    return@withContext lastFailure
+                }
+            } finally {
+                runCatching { socket.close() }
             }
-        } catch (e: SocketTimeoutException) {
-            ProxyProbeResult(
-                status = VerificationStatus.UNAVAILABLE,
-                latencyMs = null,
-                detail = "Connection timed out after ${CONNECT_TIMEOUT_MS}ms",
-                networkStatus = NetworkStatus.TIMEOUT
-            )
-        } catch (e: Exception) {
-            ProxyProbeResult(
-                status = VerificationStatus.UNAVAILABLE,
-                latencyMs = null,
-                detail = e.localizedMessage ?: "Connection failed",
-                networkStatus = NetworkStatus.CONNECTION_FAILED
-            )
-        } finally {
-            runCatching { socket.close() }
+
+            if (attempt < totalAttempts - 1) {
+                val backoffMs = (retryDelayMs.coerceIn(250, 5000).toLong() * (1L shl attempt)).coerceAtMost(8000L)
+                kotlinx.coroutines.delay(backoffMs)
+            }
         }
+        lastFailure ?: ProxyProbeResult(
+            status = VerificationStatus.UNAVAILABLE,
+            latencyMs = null,
+            detail = "Connection failed",
+            networkStatus = NetworkStatus.CONNECTION_FAILED,
+            errorCategory = ConnectionErrorCategory.PROXY_UNAVAILABLE
+        )
     }
 
     suspend fun testMTProtoEndpoint(profile: MTProtoProfileEntity): ProxyProbeResult = withContext(Dispatchers.IO) {
@@ -99,7 +166,8 @@ object ProxyTester {
                 status = VerificationStatus.UNAVAILABLE,
                 latencyMs = null,
                 detail = "Invalid MTProto secret format",
-                networkStatus = NetworkStatus.CONNECTION_FAILED
+                networkStatus = NetworkStatus.CONNECTION_FAILED,
+                errorCategory = ConnectionErrorCategory.INVALID_PROXY_CONFIG
             )
         }
         val start = System.currentTimeMillis()
@@ -118,14 +186,24 @@ object ProxyTester {
                 status = VerificationStatus.UNAVAILABLE,
                 latencyMs = null,
                 detail = "MTProto host timed out",
-                networkStatus = NetworkStatus.TIMEOUT
+                networkStatus = NetworkStatus.TIMEOUT,
+                errorCategory = ConnectionErrorCategory.CONNECTION_TIMEOUT
+            )
+        } catch (e: UnknownHostException) {
+            ProxyProbeResult(
+                status = VerificationStatus.UNAVAILABLE,
+                latencyMs = null,
+                detail = e.localizedMessage ?: "MTProto DNS resolution failed",
+                networkStatus = NetworkStatus.CONNECTION_FAILED,
+                errorCategory = ConnectionErrorCategory.DNS_RESOLUTION_FAILURE
             )
         } catch (e: Exception) {
             ProxyProbeResult(
                 status = VerificationStatus.UNAVAILABLE,
                 latencyMs = null,
                 detail = e.localizedMessage ?: "MTProto host unreachable",
-                networkStatus = NetworkStatus.CONNECTION_FAILED
+                networkStatus = NetworkStatus.CONNECTION_FAILED,
+                errorCategory = ConnectionErrorClassifier.classify(throwable = e, detail = e.localizedMessage.orEmpty()).category
             )
         } finally {
             runCatching { socket.close() }
@@ -138,7 +216,8 @@ object ProxyTester {
                 status = VerificationStatus.UNAVAILABLE,
                 latencyMs = null,
                 detail = "Invalid host or port",
-                networkStatus = NetworkStatus.CONNECTION_FAILED
+                networkStatus = NetworkStatus.CONNECTION_FAILED,
+                errorCategory = ConnectionErrorCategory.INVALID_PROXY_CONFIG
             )
         }
         val start = System.currentTimeMillis()
@@ -157,14 +236,24 @@ object ProxyTester {
                 status = VerificationStatus.UNAVAILABLE,
                 latencyMs = null,
                 detail = "TCP port $port timed out",
-                networkStatus = NetworkStatus.TIMEOUT
+                networkStatus = NetworkStatus.TIMEOUT,
+                errorCategory = ConnectionErrorCategory.CONNECTION_TIMEOUT
+            )
+        } catch (e: UnknownHostException) {
+            ProxyProbeResult(
+                status = VerificationStatus.UNAVAILABLE,
+                latencyMs = null,
+                detail = e.localizedMessage ?: "DNS resolution failed",
+                networkStatus = NetworkStatus.CONNECTION_FAILED,
+                errorCategory = ConnectionErrorCategory.DNS_RESOLUTION_FAILURE
             )
         } catch (e: Exception) {
             ProxyProbeResult(
                 status = VerificationStatus.UNAVAILABLE,
                 latencyMs = null,
                 detail = e.localizedMessage ?: "Connection failed",
-                networkStatus = NetworkStatus.CONNECTION_FAILED
+                networkStatus = NetworkStatus.CONNECTION_FAILED,
+                errorCategory = ConnectionErrorClassifier.classify(throwable = e, detail = e.localizedMessage.orEmpty()).category
             )
         } finally {
             runCatching { socket.close() }
@@ -194,7 +283,8 @@ object ProxyTester {
                 VerificationStatus.PORT_REACHABLE,
                 tcpLatency,
                 "Port open, invalid SOCKS5 greeting",
-                NetworkStatus.TCP_REACHABLE
+                NetworkStatus.TCP_REACHABLE,
+                errorCategory = ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE
             )
         }
 
@@ -204,7 +294,8 @@ object ProxyTester {
                 VerificationStatus.UNAVAILABLE,
                 null,
                 "SOCKS5 rejected auth methods",
-                NetworkStatus.CONNECTION_FAILED
+                NetworkStatus.CONNECTION_FAILED,
+                errorCategory = ConnectionErrorCategory.AUTHENTICATION_FAILURE
             )
         }
 
@@ -215,7 +306,8 @@ object ProxyTester {
                     VerificationStatus.HANDSHAKE_OK,
                     tcpLatency,
                     "SOCKS5 requires username/password",
-                    NetworkStatus.TCP_REACHABLE
+                    NetworkStatus.TCP_REACHABLE,
+                    errorCategory = ConnectionErrorCategory.AUTHENTICATION_FAILURE
                 )
             }
             val uBytes = username.toByteArray(StandardCharsets.UTF_8)
@@ -225,7 +317,8 @@ object ProxyTester {
                     VerificationStatus.UNAVAILABLE,
                     null,
                     "Credentials too long",
-                    NetworkStatus.CONNECTION_FAILED
+                    NetworkStatus.CONNECTION_FAILED,
+                    errorCategory = ConnectionErrorCategory.INVALID_PROXY_CONFIG
                 )
             }
             val authPacket = ByteArray(3 + uBytes.size + pBytes.size)
@@ -243,7 +336,8 @@ object ProxyTester {
                     VerificationStatus.UNAVAILABLE,
                     null,
                     "SOCKS5 authentication failed",
-                    NetworkStatus.CONNECTION_FAILED
+                    NetworkStatus.CONNECTION_FAILED,
+                    errorCategory = ConnectionErrorCategory.AUTHENTICATION_FAILURE
                 )
             }
             authVerified = true
@@ -306,7 +400,8 @@ object ProxyTester {
                 if (authVerified) VerificationStatus.AUTH_OK else VerificationStatus.HANDSHAKE_OK,
                 tcpLatency,
                 "SOCKS5 handshake OK, CONNECT refused (code $rep)",
-                NetworkStatus.TCP_REACHABLE
+                NetworkStatus.TCP_REACHABLE,
+                errorCategory = ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE
             )
         }
     }
@@ -339,7 +434,8 @@ object ProxyTester {
                 VerificationStatus.PORT_REACHABLE,
                 tcpLatency,
                 "Port open, non-SOCKS4 response",
-                NetworkStatus.TCP_REACHABLE
+                NetworkStatus.TCP_REACHABLE,
+                errorCategory = ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE
             )
         }
         return if (resp[1] == 0x5A.toByte()) {
@@ -354,7 +450,8 @@ object ProxyTester {
                 VerificationStatus.UNAVAILABLE,
                 null,
                 "SOCKS4 request rejected (${resp[1].toInt() and 0xFF})",
-                NetworkStatus.CONNECTION_FAILED
+                NetworkStatus.CONNECTION_FAILED,
+                errorCategory = ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE
             )
         }
     }
@@ -377,7 +474,8 @@ object ProxyTester {
                     VerificationStatus.UNAVAILABLE,
                     null,
                     "TLS certificate hostname mismatch",
-                    NetworkStatus.CONNECTION_FAILED
+                    NetworkStatus.CONNECTION_FAILED,
+                    errorCategory = ConnectionErrorCategory.TLS_CERTIFICATE_FAILURE
                 )
             }
             ssl
@@ -402,8 +500,9 @@ object ProxyTester {
             ?: return ProxyProbeResult(
                 VerificationStatus.PORT_REACHABLE,
                 tcpLatency,
-                "No HTTP proxy response",
-                NetworkStatus.TCP_REACHABLE
+                "No HTTP CONNECT proxy response",
+                NetworkStatus.TCP_REACHABLE,
+                errorCategory = ConnectionErrorCategory.HTTP_CONNECT_FAILURE
             )
 
         return when {
@@ -421,15 +520,17 @@ object ProxyTester {
                     VerificationStatus.HANDSHAKE_OK,
                     tcpLatency,
                     "Proxy requires authentication (HTTP 407)",
-                    NetworkStatus.TCP_REACHABLE
+                    NetworkStatus.TCP_REACHABLE,
+                    errorCategory = ConnectionErrorCategory.AUTHENTICATION_FAILURE
                 )
             }
             else -> {
                 ProxyProbeResult(
                     VerificationStatus.PORT_REACHABLE,
                     tcpLatency,
-                    "Proxy responded: $statusLine",
-                    NetworkStatus.TCP_REACHABLE
+                    "HTTP CONNECT responded: $statusLine",
+                    NetworkStatus.TCP_REACHABLE,
+                    errorCategory = ConnectionErrorCategory.HTTP_CONNECT_FAILURE
                 )
             }
         }

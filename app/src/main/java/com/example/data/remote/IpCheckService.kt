@@ -28,36 +28,50 @@ data class PublicIpInfo(
  * Never fabricates IP addresses or locations.
  */
 object IpCheckService {
+    private val socksAuthLock = Any()
+
     suspend fun fetchExitIpViaProxy(
         proxy: ProxyProfileEntity,
+        connectTimeoutMs: Int = 10000,
+        readTimeoutMs: Int = 12000,
         socketProtector: ((Socket) -> Boolean)? = null
     ): Result<PublicIpInfo> = withContext(Dispatchers.IO) {
-        try {
-            val javaProxyType = when (proxy.protocol.uppercase()) {
-                "SOCKS5", "SOCKS4" -> Proxy.Type.SOCKS
-                else -> Proxy.Type.HTTP
+        if (proxy.host.isBlank() || proxy.port !in 1..65535) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid proxy host or port."))
+        }
+        val javaProxyType = when (proxy.protocol.uppercase()) {
+            "SOCKS5", "SOCKS4" -> Proxy.Type.SOCKS
+            else -> Proxy.Type.HTTP
+        }
+        val hasSocksAuth = proxy.username.isNotBlank() && javaProxyType == Proxy.Type.SOCKS
+        if (hasSocksAuth) {
+            synchronized(socksAuthLock) {
+                executeExitIpCheck(proxy, javaProxyType, hasSocksAuth, connectTimeoutMs, readTimeoutMs, socketProtector)
             }
+        } else {
+            executeExitIpCheck(proxy, javaProxyType, hasSocksAuth, connectTimeoutMs, readTimeoutMs, socketProtector)
+        }
+    }
+
+    private fun executeExitIpCheck(
+        proxy: ProxyProfileEntity,
+        javaProxyType: Proxy.Type,
+        hasSocksAuth: Boolean,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        socketProtector: ((Socket) -> Boolean)?
+    ): Result<PublicIpInfo> {
+        return try {
             val javaProxy = Proxy(javaProxyType, InetSocketAddress(proxy.host, proxy.port))
             val password = KeystoreCryptoManager.decrypt(proxy.encryptedPassword)
 
             val builder = OkHttpClient.Builder()
                 .proxy(javaProxy)
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
+                .connectTimeout(connectTimeoutMs.coerceIn(2000, 20000).toLong(), TimeUnit.MILLISECONDS)
+                .readTimeout(readTimeoutMs.coerceIn(2000, 25000).toLong(), TimeUnit.MILLISECONDS)
 
             if (socketProtector != null) {
-                builder.socketFactory(object : SocketFactory() {
-                    private val defaultFactory = getDefault()
-                    override fun createSocket(): Socket = defaultFactory.createSocket().also { socketProtector(it) }
-                    override fun createSocket(host: String?, port: Int): Socket =
-                        defaultFactory.createSocket(host, port).also { socketProtector(it) }
-                    override fun createSocket(host: String?, port: Int, localHost: java.net.InetAddress?, localPort: Int): Socket =
-                        defaultFactory.createSocket(host, port, localHost, localPort).also { socketProtector(it) }
-                    override fun createSocket(host: java.net.InetAddress?, port: Int): Socket =
-                        defaultFactory.createSocket(host, port).also { socketProtector(it) }
-                    override fun createSocket(address: java.net.InetAddress?, port: Int, localAddress: java.net.InetAddress?, localPort: Int): Socket =
-                        defaultFactory.createSocket(address, port, localAddress, localPort).also { socketProtector(it) }
-                })
+                builder.socketFactory(com.example.vpn.ProtectedSocketFactory(socketProtector))
             }
 
             if (proxy.username.isNotBlank() && javaProxyType == Proxy.Type.HTTP) {
@@ -67,7 +81,7 @@ object IpCheckService {
                 })
             }
 
-            if (proxy.username.isNotBlank() && javaProxyType == Proxy.Type.SOCKS) {
+            if (hasSocksAuth) {
                 java.net.Authenticator.setDefault(object : java.net.Authenticator() {
                     override fun getPasswordAuthentication(): java.net.PasswordAuthentication {
                         return java.net.PasswordAuthentication(proxy.username, password.toCharArray())
@@ -78,15 +92,16 @@ object IpCheckService {
             val client = builder.build()
             val req = Request.Builder()
                 .url("https://ipapi.co/json/")
-                .header("User-Agent", "GoatXr/1.3")
+                .header("User-Agent", "GoatXr/5.0")
                 .build()
 
             client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
-                    val json = JSONObject(resp.body?.string().orEmpty())
+                    val raw = resp.body?.string()?.take(256 * 1024).orEmpty()
+                    val json = JSONObject(raw)
                     val ip = json.optString("ip")
                     if (ip.isNotBlank()) {
-                        return@withContext Result.success(
+                        return Result.success(
                             PublicIpInfo(
                                 ip = ip,
                                 countryCode = json.optString("country_code", proxy.countryCode).uppercase(),
@@ -98,13 +113,17 @@ object IpCheckService {
                 }
             }
 
-            val fallbackReq = Request.Builder().url("https://api.ipify.org?format=json").build()
+            val fallbackReq = Request.Builder()
+                .url("https://api.ipify.org?format=json")
+                .header("User-Agent", "GoatXr/5.0")
+                .build()
             client.newCall(fallbackReq).execute().use { resp ->
                 if (resp.isSuccessful) {
-                    val json = JSONObject(resp.body?.string().orEmpty())
+                    val raw = resp.body?.string()?.take(64 * 1024).orEmpty()
+                    val json = JSONObject(raw)
                     val ip = json.optString("ip")
                     if (ip.isNotBlank()) {
-                        return@withContext Result.success(
+                        return Result.success(
                             PublicIpInfo(
                                 ip = ip,
                                 countryCode = proxy.countryCode,
@@ -117,8 +136,14 @@ object IpCheckService {
             }
 
             Result.failure(IllegalStateException("Exit IP verification endpoint failed through proxy."))
+        } catch (e: com.example.data.model.SocketProtectionException) {
+            Result.failure(e)
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            if (hasSocksAuth) {
+                java.net.Authenticator.setDefault(null)
+            }
         }
     }
 }

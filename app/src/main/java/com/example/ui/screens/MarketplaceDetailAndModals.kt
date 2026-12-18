@@ -43,9 +43,11 @@ import com.example.data.model.MarketplaceCategory
 import com.example.data.model.MarketplaceListingDoc
 import com.example.data.model.MarketplacePurchaseDoc
 import com.example.data.model.PaymentProvider
+import com.example.data.model.VpsSpecInput
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalGoatStrings
 import com.example.i18n.LocaleFormatters
+import com.example.i18n.localized
 import com.example.ui.components.CircularFlagBadge
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.AmberWarn
@@ -64,7 +66,8 @@ fun MarketplaceListingDetailDialog(
     onDismiss: () -> Unit,
     onSignInGoogle: () -> Unit,
     onPurchase: (PaymentProvider) -> Unit,
-    onReport: () -> Unit
+    onReport: () -> Unit,
+    onContactSeller: () -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
     var selectedProvider by remember { mutableStateOf(PaymentProvider.STRIPE) }
@@ -120,6 +123,19 @@ fun MarketplaceListingDetailDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                if (listing.category == MarketplaceCategory.VPS_VDS.name) {
+                    VpsListingSpecsSection(listing)
+                }
+
+                if (currentUser != null && currentUser.uid != listing.sellerId) {
+                    OutlinedButton(
+                        onClick = onContactSeller,
+                        modifier = Modifier.fillMaxWidth().testTag("contact_seller_btn")
+                    ) {
+                        Text(strings.mktContactSellerBtn)
+                    }
                 }
 
                 if (!listing.isFree && listing.priceCents > 0L) {
@@ -207,7 +223,8 @@ fun MarketplaceListingEditorDialog(
         isFree: Boolean,
         active: Boolean,
         ownershipAttested: Boolean,
-        secretConfigRaw: String
+        secretConfigRaw: String,
+        vpsSpecs: VpsSpecInput?
     ) -> Unit
 ) {
     val strings = LocalGoatStrings.current
@@ -234,6 +251,26 @@ fun MarketplaceListingEditorDialog(
     var active by remember { mutableStateOf(existing?.active ?: true) }
     var attested by remember { mutableStateOf(existing?.ownershipAttested ?: false) }
     var secretRaw by remember { mutableStateOf("") }
+    var vpsSpecs by remember {
+        mutableStateOf(
+            VpsSpecInput(
+                cpuCores = existing?.cpuCores?.takeIf { it > 0 } ?: 2,
+                ramGb = existing?.ramGb?.takeIf { it > 0 } ?: 4,
+                storageGb = existing?.storageGb?.takeIf { it > 0 } ?: 60,
+                storageType = existing?.storageType?.ifBlank { "NVMe" } ?: "NVMe",
+                networkSpeed = existing?.networkSpeed?.ifBlank { "1 Gbps" } ?: "1 Gbps",
+                trafficAllowance = existing?.trafficAllowance?.ifBlank { "Unlimited" } ?: "Unlimited",
+                datacenterLocation = existing?.datacenterLocation.orEmpty(),
+                virtualizationType = existing?.virtualizationType?.ifBlank { "KVM" } ?: "KVM",
+                availableOs = existing?.availableOs?.ifBlank { "Ubuntu 24.04 / Debian 12" } ?: "Ubuntu 24.04 / Debian 12",
+                rootAccessIncluded = existing?.rootAccessIncluded ?: true,
+                billingPeriod = existing?.billingPeriod?.ifBlank { "Monthly" } ?: "Monthly",
+                supportDetails = existing?.supportDetails.orEmpty(),
+                termsOfService = existing?.termsOfService.orEmpty(),
+                availabilityStatus = existing?.availabilityStatus?.ifBlank { "IN_STOCK" } ?: "IN_STOCK"
+            )
+        )
+    }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -247,14 +284,14 @@ fun MarketplaceListingEditorDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it; errorMsg = null },
-                    label = { Text("Title") },
+                    label = { Text(strings.marketListingTitleField) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("seller_listing_title_input")
                 )
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it; errorMsg = null },
-                    label = { Text("Description") },
+                    label = { Text(strings.marketListingDescField) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -266,7 +303,7 @@ fun MarketplaceListingEditorDialog(
                                 category = cat
                                 protocol = cat.protocols.first()
                             },
-                            label = { Text(cat.label) }
+                            label = { Text(cat.localized(strings)) }
                         )
                     }
                 }
@@ -281,14 +318,14 @@ fun MarketplaceListingEditorDialog(
                     OutlinedTextField(
                         value = countryName,
                         onValueChange = { countryName = it },
-                        label = { Text("Country") },
+                        label = { Text(strings.marketListingCountryField) },
                         singleLine = true,
                         modifier = Modifier.weight(1.4f)
                     )
                     OutlinedTextField(
                         value = city,
                         onValueChange = { city = it },
-                        label = { Text("City") },
+                        label = { Text(strings.marketListingCityField) },
                         singleLine = true,
                         modifier = Modifier.weight(1.3f)
                     )
@@ -306,26 +343,29 @@ fun MarketplaceListingEditorDialog(
                         OutlinedTextField(
                             value = priceText,
                             onValueChange = { priceText = it },
-                            label = { Text("Price") },
+                            label = { Text(strings.marketListingPriceField) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = currency,
                             onValueChange = { currency = it.uppercase().take(3) },
-                            label = { Text("Currency") },
+                            label = { Text(strings.marketListingCurrencyField) },
                             singleLine = true,
                             modifier = Modifier.weight(0.7f)
                         )
                     }
+                }
+                if (category == MarketplaceCategory.VPS_VDS) {
+                    VpsListingEditorFields(value = vpsSpecs, onChange = { vpsSpecs = it })
                 }
                 OutlinedTextField(
                     value = secretRaw,
                     onValueChange = { secretRaw = it; errorMsg = null },
                     label = {
                         Text(
-                            if (existing == null) "Encrypted Config / URI (socks5://, tg://proxy, wg...)"
-                            else "Replace Config Payload (optional)"
+                            if (existing == null) strings.marketListingSecretField
+                            else strings.marketReplacePayloadOpt
                         )
                     },
                     maxLines = 4,
@@ -348,14 +388,15 @@ fun MarketplaceListingEditorDialog(
                         ((priceText.toDoubleOrNull() ?: 0.0) * 100.0).toLong()
                     }
                     when {
-                        title.trim().length < 3 -> errorMsg = "Enter a listing title (3+ chars)."
+                        title.trim().length < 3 -> errorMsg = strings.marketTitleValidationErr
                         !attested -> errorMsg = strings.marketOwnershipAttestation
-                        existing == null && secretRaw.trim().length < 6 -> errorMsg = "Enter configuration URI/text to encrypt."
-                        !isFree && priceCents < 50L -> errorMsg = "Minimum paid price is 0.50."
+                        existing == null && secretRaw.trim().length < 6 -> errorMsg = strings.marketSecretValidationErr
+                        !isFree && priceCents < 50L -> errorMsg = strings.marketPriceValidationErr
                         else -> onSave(
                             title, description.ifBlank { "$protocol configuration" },
                             category, protocol, countryCode, countryName, city,
-                            priceCents, currency, isFree, active, attested, secretRaw
+                            priceCents, currency, isFree, active, attested, secretRaw,
+                            if (category == MarketplaceCategory.VPS_VDS) vpsSpecs else null
                         )
                     }
                 },
@@ -388,14 +429,14 @@ fun MarketplaceReportDialog(
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
-                    label = { Text("Reason") },
+                    label = { Text(strings.marketListingReasonField) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = details,
                     onValueChange = { details = it },
-                    label = { Text("Details") },
+                    label = { Text(strings.marketListingDetailsField) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -439,7 +480,7 @@ fun MarketplaceReviewDialog(
                 OutlinedTextField(
                     value = comment,
                     onValueChange = { comment = it },
-                    label = { Text("Review") },
+                    label = { Text(strings.marketListingReviewField) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -468,7 +509,7 @@ fun MarketplaceDisputeDialog(
             OutlinedTextField(
                 value = reason,
                 onValueChange = { reason = it },
-                label = { Text("Reason") },
+                label = { Text(strings.marketListingReasonField) },
                 maxLines = 3,
                 modifier = Modifier.fillMaxWidth()
             )

@@ -61,7 +61,14 @@ import com.example.data.model.ConnectionTelemetry
 import com.example.data.model.LauncherIconOption
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalGoatStrings
+import com.example.i18n.localized
+import com.example.i18n.localizedDesc
+import com.example.i18n.localizedLabel
+import com.example.i18n.localizedName
+import com.example.i18n.localizedSubtitle
 import com.example.security.KeystoreCryptoManager
+import com.example.ui.components.CountryFlag
+import com.example.ui.components.CountryFlagUtils
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.GoatXrLogo
 import com.example.ui.components.SectionHeader
@@ -150,6 +157,7 @@ fun BackupSyncSubScreen(
     onSetAutoBackup: (Boolean) -> Unit,
     onSignInGoogle: () -> Unit
 ) {
+    val strings = LocalGoatStrings.current
     var confirmCloudRestore by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -161,20 +169,20 @@ fun BackupSyncSubScreen(
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
-                    title = "Local & Google Drive Encrypted File (.gxbackup)",
-                    subtitle = "Export/Restore AES-256-GCM encrypted archives via Android Storage Access Framework (includes Google Drive when installed)"
+                    title = strings.backupLocalTitle,
+                    subtitle = strings.backupLocalSubtitle
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onExportFile, modifier = Modifier.testTag("export_gxbackup_button")) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Export .gxbackup")
+                        Text(strings.backupExportBtn)
                     }
                     OutlinedButton(onClick = onImportFile, modifier = Modifier.testTag("import_gxbackup_button")) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Restore File")
+                        Text(strings.backupRestoreBtn)
                     }
                 }
             }
@@ -183,23 +191,23 @@ fun BackupSyncSubScreen(
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
-                    title = "Encrypted Firestore Cloud Sync",
+                    title = strings.backupCloudTitle,
                     subtitle = if (prefs.lastBackupEpochMs > 0L) {
-                        "Last backup: ${DateFormat.format("yyyy-MM-dd HH:mm", Date(prefs.lastBackupEpochMs))}"
+                        "${DateFormat.format("yyyy-MM-dd HH:mm", Date(prefs.lastBackupEpochMs))}"
                     } else {
-                        "No cloud backup uploaded yet"
+                        strings.backupNoCloudYet
                     }
                 )
                 Spacer(Modifier.height(8.dp))
                 if (currentUser == null) {
                     Text(
-                        text = "Sign in with Google to enable encrypted per-user Firestore backup across devices.",
+                        text = strings.backupSignInHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
                     Button(onClick = onSignInGoogle) {
-                        Text("Sign in with Google")
+                        Text(strings.settingsSignInGoogle)
                     }
                 } else {
                     Row(
@@ -208,9 +216,9 @@ fun BackupSyncSubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Periodic Background Sync (WorkManager)", style = MaterialTheme.typography.titleSmall)
+                            Text(strings.backupAutoSyncTitle, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "Syncs encrypted settings metadata daily on unmetered/connected network",
+                                text = strings.backupAutoSyncSub,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -222,10 +230,10 @@ fun BackupSyncSubScreen(
                         Button(onClick = onUploadCloud, enabled = !isBusy) {
                             Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Sync Now")
+                            Text(strings.backupSyncNow)
                         }
                         OutlinedButton(onClick = { confirmCloudRestore = true }, enabled = !isBusy) {
-                            Text("Restore from Cloud")
+                            Text(strings.backupRestoreCloud)
                         }
                     }
                 }
@@ -235,11 +243,11 @@ fun BackupSyncSubScreen(
         if (backupHistory.isNotEmpty()) {
             item {
                 GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                    Text("Backup Activity Log", style = MaterialTheme.typography.titleSmall)
+                    Text(strings.backupLogTitle, style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(6.dp))
                     backupHistory.take(6).forEach { b ->
                         Text(
-                            text = "${b.label} • ${b.profileCount} items • Encrypted AES-GCM",
+                            text = "${b.label} • ${b.profileCount} • AES-GCM",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -252,15 +260,15 @@ fun BackupSyncSubScreen(
     if (confirmCloudRestore) {
         AlertDialog(
             onDismissRequest = { confirmCloudRestore = false },
-            title = { Text("Restore Encrypted Cloud Backup?") },
-            text = { Text("This merges backed-up profiles, MTProto endpoints, and custom DNS rules into your local GoatXr library.") },
+            title = { Text(strings.backupRestoreCloud) },
+            text = { Text(strings.backupLocalSubtitle) },
             confirmButton = {
                 Button(onClick = {
                     confirmCloudRestore = false
                     onRestoreCloud()
-                }) { Text("Restore") }
+                }) { Text(strings.backupRestoreCloud) }
             },
-            dismissButton = { TextButton(onClick = { confirmCloudRestore = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { confirmCloudRestore = false }) { Text(strings.cancel) } }
         )
     }
 }
@@ -287,17 +295,12 @@ fun AppearanceSubScreen(
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
                     title = strings.settingsThemeModeTitle,
-                    subtitle = "WCAG AA Contrast: ${String.format("%.1f", contrastRatio)}:1"
+                    subtitle = "WCAG AA: ${String.format("%.1f", contrastRatio)}:1"
                 )
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ThemeMode.entries) { mode ->
-                        val label = when (mode) {
-                            ThemeMode.SYSTEM -> strings.settingsThemeSystem
-                            ThemeMode.DARK -> strings.settingsThemeDark
-                            ThemeMode.LIGHT -> strings.settingsThemeLight
-                            ThemeMode.COLORED_CARDS -> strings.settingsThemeColored
-                        }
+                        val label = mode.localized(strings)
                         FilterChip(
                             selected = config.themeMode == mode,
                             onClick = {
@@ -357,7 +360,7 @@ fun AppearanceSubScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = colorOpt.label,
+                                text = colorOpt.localized(strings),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.cardContentColor
                             )
@@ -369,7 +372,7 @@ fun AppearanceSubScreen(
 
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                SectionHeader(title = "Visual Theme Engine", subtitle = "5 selectable interfaces rendered live")
+                SectionHeader(title = strings.appearVisualEngineTitle, subtitle = strings.appearVisualEngineSub)
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     GoatThemeStyle.entries.forEach { style ->
@@ -384,15 +387,15 @@ fun AppearanceSubScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(style.displayName, style = MaterialTheme.typography.titleSmall, color = tokens.cardContentColor)
+                                    Text(style.localizedName(strings), style = MaterialTheme.typography.titleSmall, color = tokens.cardContentColor)
                                     Text(
-                                        text = style.subtitle,
+                                        text = style.localizedSubtitle(strings),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = tokens.cardSecondaryContentColor
                                     )
                                 }
                                 if (active) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Active theme", tint = EmeraldSafe)
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = strings.dnsActiveBadge, tint = EmeraldSafe)
                                 }
                             }
                         }
@@ -427,40 +430,44 @@ fun AppearanceSubScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Smooth Pulse & Glass Animations", style = MaterialTheme.typography.titleSmall, color = tokens.cardContentColor)
+                    Text(strings.appearAnimationsLabel, style = MaterialTheme.typography.titleSmall, color = tokens.cardContentColor)
                     Switch(
                         checked = config.animationsEnabled,
                         onCheckedChange = { onUpdate(config.copy(animationsEnabled = it)) }
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("Accent Color", style = MaterialTheme.typography.labelLarge, color = tokens.cardContentColor)
+                Text(strings.appearAccentLabel, style = MaterialTheme.typography.labelLarge, color = tokens.cardContentColor)
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(GoatAccent.entries) { acc ->
                         FilterChip(
                             selected = config.accent == acc,
                             onClick = { onUpdate(config.copy(accent = acc)) },
-                            label = { Text(acc.label) }
+                            label = { Text(acc.localized(strings)) }
                         )
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("Glass Blur Intensity (${(config.blurIntensity * 100).toInt()}%)", style = MaterialTheme.typography.labelLarge, color = tokens.cardContentColor)
+                Text(
+                    text = String.format(strings.appearBlurLabel, (config.blurIntensity * 100).toInt()),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tokens.cardContentColor
+                )
                 Slider(
                     value = config.blurIntensity,
                     onValueChange = { onUpdate(config.copy(blurIntensity = it)) },
                     valueRange = 0.2f..1.0f
                 )
                 Spacer(Modifier.height(6.dp))
-                Text("Interface Density", style = MaterialTheme.typography.labelLarge, color = tokens.cardContentColor)
+                Text(strings.appearDensityLabel, style = MaterialTheme.typography.labelLarge, color = tokens.cardContentColor)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     InterfaceDensity.entries.forEach { d ->
                         FilterChip(
                             selected = config.density == d,
                             onClick = { onUpdate(config.copy(density = d)) },
-                            label = { Text(d.label) }
+                            label = { Text(d.localized(strings)) }
                         )
                     }
                 }
@@ -474,6 +481,7 @@ fun AppIconSubScreen(
     selected: LauncherIconOption,
     onSelect: (LauncherIconOption) -> Unit
 ) {
+    val strings = LocalGoatStrings.current
     val iconPreviews = mapOf(
         LauncherIconOption.ORIGINAL to R.drawable.goatxr_launcher_fg_1797297112128,
         LauncherIconOption.MINIMAL to R.drawable.ic_launcher_minimal_fg,
@@ -491,8 +499,8 @@ fun AppIconSubScreen(
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
-                    title = "Selectable Android Launcher Icons",
-                    subtitle = "Switches active Android launcher activity-alias without losing saved data"
+                    title = strings.iconPickerTitle,
+                    subtitle = strings.iconPickerSubtitle
                 )
             }
         }
@@ -515,7 +523,7 @@ fun AppIconSubScreen(
                     ) {
                         Image(
                             painter = painterResource(iconPreviews[option] ?: R.drawable.goatxr_launcher_fg_1797297112128),
-                            contentDescription = option.label,
+                            contentDescription = option.localizedLabel(strings),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(48.dp)
@@ -524,15 +532,15 @@ fun AppIconSubScreen(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(option.label, style = MaterialTheme.typography.titleSmall)
+                        Text(option.localizedLabel(strings), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = option.description,
+                            text = option.localizedDesc(strings),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (isSelected) {
-                        StatusBadge(text = "ACTIVE", color = EmeraldSafe)
+                        StatusBadge(text = strings.dnsActiveBadge, color = EmeraldSafe)
                     }
                 }
             }
@@ -550,8 +558,14 @@ fun SecurityPrivacySubScreen(
     onDeleteAccount: () -> Unit,
     isSignedIn: Boolean
 ) {
+    val strings = LocalGoatStrings.current
     val keystoreReady = remember { KeystoreCryptoManager.isHardwareBackedAvailable() }
     val activeDns = dnsConfigs.firstOrNull { it.active }
+    val exitCountryLabel = if (CountryFlagUtils.isValidIsoCode(telemetry.countryCode) && telemetry.countryName.isNotBlank()) {
+        "${telemetry.countryName} (${telemetry.countryCode.uppercase()})"
+    } else {
+        strings.valueUnknown
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -564,15 +578,28 @@ fun SecurityPrivacySubScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = EmeraldSafe)
                     Spacer(Modifier.width(8.dp))
-                    Text("Live Security Telemetry", style = MaterialTheme.typography.titleMedium)
+                    Text(strings.secTelemetryTitle, style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CountryFlag(
+                        countryCode = telemetry.countryCode,
+                        size = 28.dp,
+                        contentDescription = exitCountryLabel
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${strings.secExitCountryLabel}: $exitCountryLabel",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "• Keystore AES-256-GCM Master Key: ${if (keystoreReady) "Active" else "Unavailable"}\n" +
-                        "• Tunnel State: ${telemetry.state.label}\n" +
-                        "• Transport Encryption: ${telemetry.encryptionSummary}\n" +
-                        "• Server Origin: ${telemetry.sourceType?.label ?: "None"}\n" +
-                        "• Active DNS: ${activeDns?.name ?: "Default"} (${activeDns?.primaryDns ?: "1.1.1.1"})",
+                    text = "• Keystore AES-256-GCM: ${if (keystoreReady) strings.dnsActiveBadge else strings.verifyUnavailable}\n" +
+                        "• ${strings.detailNetworkStatus}: ${telemetry.state.localized(strings)}\n" +
+                        "• ${strings.labelTunnelSecurity}: ${telemetry.encryptionSummary}\n" +
+                        "• ${strings.detailSource}: ${telemetry.sourceType?.localized(strings) ?: strings.valueUnknown}\n" +
+                        "• ${strings.labelDnsResolver}: ${activeDns?.name ?: strings.dnsSystemDefault} (${activeDns?.primaryDns ?: "1.1.1.1"})",
                     style = MonoMetricStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -581,20 +608,20 @@ fun SecurityPrivacySubScreen(
 
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                Text("Transparent Privacy Summary", style = MaterialTheme.typography.titleSmall)
+                Text(strings.secPrivacyTitle, style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "GoatXr never logs or uploads browsing payloads, never injects ads or tracking SDKs, and strips all private credentials before publishing any Community profile.",
+                    text = strings.secPrivacyBody,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onClearHistory) {
-                        Text("Clear History ($historyCount)")
+                        Text(String.format(strings.secClearHistory, historyCount))
                     }
                     OutlinedButton(onClick = onClearFreeCache) {
-                        Text("Clear Free Proxy Cache")
+                        Text(strings.secClearFreeCache)
                     }
                 }
                 if (isSignedIn) {
@@ -605,7 +632,7 @@ fun SecurityPrivacySubScreen(
                     ) {
                         Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Delete Cloud Account")
+                        Text(strings.accDeleteAccountBtn)
                     }
                 }
             }
@@ -614,7 +641,10 @@ fun SecurityPrivacySubScreen(
 }
 
 @Composable
-fun AboutGoatXrSubScreen() {
+fun AboutGoatXrSubScreen(
+    onOpenOpenSource: () -> Unit = {}
+) {
+    val strings = LocalGoatStrings.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -625,7 +655,7 @@ fun AboutGoatXrSubScreen() {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp), contentPadding = 0.dp) {
                 Image(
                     painter = painterResource(R.drawable.img_goatxr_banner_1797297112532),
-                    contentDescription = "GoatXr Banner",
+                    contentDescription = strings.aboutTitle,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -635,21 +665,55 @@ fun AboutGoatXrSubScreen() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         GoatXrLogo(size = 36.dp)
                         Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text("GoatXr VPN & Proxy", style = MaterialTheme.typography.titleLarge)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.aboutTitle, style = MaterialTheme.typography.titleLarge)
                             Text(
-                                text = "Your Network. Your Rules. Bağlan. Özgürleş. Kontrol sende.",
+                                text = strings.setRouteAboutSub,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = CyanElectric
                             )
+                            Text(
+                                text = strings.secondarySlogan,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TurquoiseVivid
+                            )
                         }
+                        StatusBadge(
+                            text = "v${com.example.BuildConfig.VERSION_NAME}",
+                            color = EmeraldSafe
+                        )
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Built on radical honesty: zero ads, zero forced subscriptions for basic connectivity, zero fabricated servers, and crystal-clear distinction between verified tunnels, proxy relays, Telegram MTProto handoffs, and config-ready VPN cores.",
+                        text = strings.aboutBody,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+        item {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+                SectionHeader(
+                    title = strings.setRouteOpenSourceTitle,
+                    subtitle = OpenSourceRegistry.REPOSITORY_URL
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusBadge(
+                        text = strings.openSourceLicenseUndeclared,
+                        color = AmberWarn
+                    )
+                    OutlinedButton(
+                        onClick = onOpenOpenSource,
+                        modifier = Modifier.testTag("about_open_source_button")
+                    ) {
+                        Text(strings.setRouteOpenSourceTitle)
+                    }
                 }
             }
         }

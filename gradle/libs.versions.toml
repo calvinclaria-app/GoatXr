@@ -42,6 +42,11 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 kotlinxSerializationJson = "1.8.0"
 workRuntimeKtx = "2.10.0"
+jsch = "2.28.9"
+commonsNet = "3.11.1"
+mariadbClient = "2.7.12"
+postgresql = "42.2.27.jre7"
+mongodbSync = "4.11.5"
 
 
 [libraries]
@@ -71,6 +76,7 @@ androidx-compose-material3 = { group = "androidx.compose.material3", name = "mat
 androidx-compose-material-icons-core = { group = "androidx.compose.material", name = "material-icons-core" }
 androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coilCompose" }
+coil-svg = { group = "io.coil-kt", name = "coil-svg", version.ref = "coilCompose" }
 retrofit = { group = "com.squareup.retrofit2", name = "retrofit", version.ref = "retrofit" }
 converter-moshi = { group = "com.squareup.retrofit2", name = "converter-moshi", version.ref = "converterMoshi" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutinesAndroid" }
@@ -98,6 +104,11 @@ androidx-credentials-play-services = { group = "androidx.credentials", name = "c
 googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workRuntimeKtx" }
+jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
+commons-net = { group = "commons-net", name = "commons-net", version.ref = "commonsNet" }
+mariadb-java-client = { group = "org.mariadb.jdbc", name = "mariadb-java-client", version.ref = "mariadbClient" }
+postgresql-jdbc = { group = "org.postgresql", name = "postgresql", version.ref = "postgresql" }
+mongodb-driver-sync = { group = "org.mongodb", name = "mongodb-driver-sync", version.ref = "mongodbSync" }
 
 
 [plugins]

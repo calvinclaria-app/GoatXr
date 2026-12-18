@@ -56,6 +56,20 @@ enum class NetworkStatus(val label: String) {
     }
 }
 
+enum class ProxyPingState(val label: String) {
+    IDLE("IDLE"),
+    PINGING("PINGING"),
+    REACHABLE("REACHABLE"),
+    TIMEOUT("TIMEOUT"),
+    FAILED("FAILED");
+
+    companion object {
+        fun fromStored(raw: String?): ProxyPingState {
+            return entries.firstOrNull { it.name == raw } ?: IDLE
+        }
+    }
+}
+
 enum class LatencyTier(val label: String) {
     EXCELLENT("Excellent"),
     GOOD("Good"),
@@ -187,6 +201,7 @@ data class ConnectionTelemetry(
     val serverHost: String = "",
     val serverPort: Int = 0,
     val publicIp: String = "",
+    val exitIpVerified: Boolean = false,
     val countryCode: String = "",
     val countryName: String = "",
     val cityName: String = "",
@@ -197,7 +212,12 @@ data class ConnectionTelemetry(
     val connectedSinceEpochMs: Long = 0L,
     val dnsSummary: String = "System Default",
     val encryptionSummary: String = "Not Connected",
-    val statusDetail: String = "Select a verified profile or configure your own server."
+    val statusDetail: String = "Select a verified profile or configure your own server.",
+    val errorCategory: ConnectionErrorCategory? = null,
+    val isExitCountryRestriction: Boolean = false,
+    val isPartialRelay: Boolean = false,
+    val relayScopeSummary: String = "",
+    val activeEngineLabel: String = ""
 )
 
 data class InstalledAppInfo(

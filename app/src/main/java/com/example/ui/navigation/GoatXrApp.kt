@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Public
@@ -54,7 +55,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.ConnectionState
+import com.example.data.model.DiagnosticRecoveryAction
 import com.example.data.remote.GeoPolicyConfig
 import com.example.data.remote.GeoPolicyDecision
 import com.example.data.remote.PaymentCheckoutResult
@@ -62,14 +65,21 @@ import com.example.i18n.LocalGoatStrings
 import com.example.ui.components.GeoAccessGateScreen
 import com.example.ui.components.GoatXrBackdrop
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DatabaseCenterScreen
 import com.example.ui.screens.LocationsScreen
 import com.example.ui.screens.MarketplaceScreen
 import com.example.ui.screens.ProtocolsScreen
 import com.example.ui.screens.ProxyHubScreen
 import com.example.ui.screens.ProxyHubTab
+import com.example.ui.screens.ServerHubScreen
 import com.example.ui.screens.SettingsRootScreen
 import com.example.ui.screens.SettingsSubRoute
+import com.example.ui.screens.WebHostingStudioScreen
+import com.example.ui.viewmodel.ConnectionLabViewModel
+import com.example.ui.viewmodel.DatabaseCenterViewModel
 import com.example.ui.viewmodel.GoatXrViewModel
+import com.example.ui.viewmodel.ServerHubViewModel
+import com.example.ui.viewmodel.WebHostingViewModel
 import kotlinx.coroutines.launch
 
 enum class MainDestination(val icon: ImageVector) {
@@ -77,12 +87,19 @@ enum class MainDestination(val icon: ImageVector) {
     LOCATIONS(Icons.Rounded.Public),
     MARKETPLACE(Icons.Rounded.Storefront),
     PROXY(Icons.Rounded.Hub),
+    SERVER_HUB(Icons.Rounded.Dns),
     PROTOCOLS(Icons.Rounded.Security),
     SETTINGS(Icons.Rounded.Settings)
 }
 
 @Composable
-fun GoatXrApp(viewModel: GoatXrViewModel) {
+fun GoatXrApp(
+    viewModel: GoatXrViewModel,
+    labViewModel: ConnectionLabViewModel = viewModel(),
+    serverHubViewModel: ServerHubViewModel = viewModel(),
+    dbCenterViewModel: DatabaseCenterViewModel = viewModel(),
+    hostingViewModel: WebHostingViewModel = viewModel()
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -106,9 +123,18 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
     val communityState by viewModel.communityState.collectAsStateWithLifecycle()
     val communityFavorites by viewModel.communityFavoriteIds.collectAsStateWithLifecycle()
     val testingIds by viewModel.testingIds.collectAsStateWithLifecycle()
+    val pingingIds by viewModel.pingingIds.collectAsStateWithLifecycle()
     val lastMonitorRunAt by viewModel.lastMonitorRunAt.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+
+    // V8.1 File Center, Hall of Fame & Experimental Lab state
+    val fileCenterFiles by viewModel.fileCenterFiles.collectAsStateWithLifecycle()
+    val fileCenterUploads by viewModel.fileCenterUploads.collectAsStateWithLifecycle()
+    val pendingConfigInspection by viewModel.pendingConfigInspection.collectAsStateWithLifecycle()
+    val hallOfFameSummary by viewModel.hallOfFameSummary.collectAsStateWithLifecycle()
+    val hallOfFameSessions by viewModel.hallOfFameSessions.collectAsStateWithLifecycle()
+    val experimentalApps by viewModel.selectedExperimentalApps.collectAsStateWithLifecycle()
 
     // Marketplace & Admin state
     val publicListings by viewModel.publicListings.collectAsStateWithLifecycle()
@@ -118,6 +144,8 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
     val buyerPurchases by viewModel.buyerPurchases.collectAsStateWithLifecycle()
     val sellerPurchases by viewModel.sellerPurchases.collectAsStateWithLifecycle()
     val sellerPayouts by viewModel.sellerPayouts.collectAsStateWithLifecycle()
+    val buyerInquiries by viewModel.buyerInquiries.collectAsStateWithLifecycle()
+    val sellerInquiries by viewModel.sellerInquiries.collectAsStateWithLifecycle()
     val marketplaceFavorites by viewModel.marketplaceFavorites.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
     val adminListings by viewModel.adminListings.collectAsStateWithLifecycle()
@@ -137,7 +165,7 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
         if (result.resultCode == Activity.RESULT_OK) {
             pendingConnectAction?.invoke()
         } else {
-            viewModel.showMessage("Android VPN permission was denied.")
+            viewModel.showMessage(strings.msgVpnPermDenied)
         }
         pendingConnectAction = null
     }
@@ -180,9 +208,9 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                         os.write(envelope.toByteArray(Charsets.UTF_8))
                     }
                 }.onSuccess {
-                    viewModel.showMessage("Exported $count encrypted profiles (.gxbackup)")
+                    viewModel.showMessage(String.format(strings.msgExportedBackupFormat, count))
                 }.onFailure { err ->
-                    viewModel.showMessage(err.localizedMessage ?: "Export failed")
+                    viewModel.showMessage(err.localizedMessage ?: strings.offlineError)
                 }
             }
         }
@@ -197,10 +225,43 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 }.getOrNull()
                 if (text.isNullOrBlank()) {
-                    viewModel.showMessage("Selected backup file is empty or unreadable.")
+                    viewModel.showMessage(strings.msgBackupEmptyOrUnreadable)
                 } else {
                     viewModel.restoreEncryptedBackup(text)
                 }
+            }
+        }
+    }
+
+    // V8.1 File Center SAF Document Pickers (zero broad storage permissions)
+    val pickFileCenterConfigLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.inspectFileCenterConfig(uri)
+        }
+    }
+
+    val pickFileCenterAttachmentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importFileCenterAttachment(uri)
+        }
+    }
+
+    var pendingExportFileId by remember { mutableStateOf<String?>(null) }
+    val exportFileCenterDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        val fileId = pendingExportFileId
+        pendingExportFileId = null
+        if (uri != null && fileId != null) {
+            val os = runCatching { context.contentResolver.openOutputStream(uri) }.getOrNull()
+            if (os != null) {
+                viewModel.exportFileCenterItem(fileId, os)
+            } else {
+                viewModel.showMessage(strings.offlineError)
             }
         }
     }
@@ -220,7 +281,7 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(checkout.checkoutUrl)))
             }.onFailure {
-                viewModel.showMessage("Unable to open checkout URL in browser.")
+                viewModel.showMessage(strings.msgCheckoutBrowserError)
             }
             viewModel.clearCheckoutRedirect()
         }
@@ -264,6 +325,7 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
         MainDestination.LOCATIONS -> strings.navLocations
         MainDestination.MARKETPLACE -> strings.navMarketplace
         MainDestination.PROXY -> strings.navProxy
+        MainDestination.SERVER_HUB -> strings.navServers
         MainDestination.PROTOCOLS -> strings.navProtocols
         MainDestination.SETTINGS -> strings.navSettings
     }
@@ -291,6 +353,7 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
+            val compactBottomNav = maxWidth < 460.dp
 
             Scaffold(
                 containerColor = Color.Transparent,
@@ -309,6 +372,7 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                                         if (dest == MainDestination.SETTINGS) settingsSubRoute = SettingsSubRoute.HUB
                                         currentTab = dest
                                     },
+                                    alwaysShowLabel = !compactBottomNav || currentTab == dest,
                                     icon = { Icon(dest.icon, contentDescription = label) },
                                     label = {
                                         Text(
@@ -380,6 +444,11 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                                 onOpenMarketplace = { currentTab = MainDestination.MARKETPLACE },
                                 onOpenProxyHub = { currentTab = MainDestination.PROXY },
                                 onOpenProtocols = { currentTab = MainDestination.PROTOCOLS },
+                                onOpenServers = { currentTab = MainDestination.SERVER_HUB },
+                                onOpenConnectionLab = {
+                                    settingsSubRoute = SettingsSubRoute.CONNECTION_LAB
+                                    currentTab = MainDestination.SETTINGS
+                                },
                                 onOpenSettings = {
                                     settingsSubRoute = SettingsSubRoute.HUB
                                     currentTab = MainDestination.SETTINGS
@@ -392,7 +461,33 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                                     settingsSubRoute = SettingsSubRoute.VIP
                                     currentTab = MainDestination.SETTINGS
                                 },
-                                onChangeCityBgMode = { viewModel.setCityBackgroundMode(it) }
+                                onChangeCityBgMode = { viewModel.setCityBackgroundMode(it) },
+                                onDiagnosticRecovery = { action ->
+                                    when (action) {
+                                        DiagnosticRecoveryAction.RETRY_CONNECTION,
+                                        DiagnosticRecoveryAction.REQUEST_VPN_PERMISSION ->
+                                            launchWithVpnPermission { viewModel.connectSelected(context) }
+                                        DiagnosticRecoveryAction.OPEN_LOCATIONS ->
+                                            currentTab = MainDestination.LOCATIONS
+                                        DiagnosticRecoveryAction.OPEN_PROXY_SETTINGS -> {
+                                            proxyHubTab = ProxyHubTab.MANUAL
+                                            currentTab = MainDestination.PROXY
+                                        }
+                                        DiagnosticRecoveryAction.OPEN_DNS_SETTINGS -> {
+                                            settingsSubRoute = SettingsSubRoute.DNS
+                                            currentTab = MainDestination.SETTINGS
+                                        }
+                                        DiagnosticRecoveryAction.OPEN_PROTOCOLS ->
+                                            currentTab = MainDestination.PROTOCOLS
+                                        DiagnosticRecoveryAction.OPEN_CONNECTION_LAB -> {
+                                            settingsSubRoute = SettingsSubRoute.CONNECTION_LAB
+                                            currentTab = MainDestination.SETTINGS
+                                        }
+                                        DiagnosticRecoveryAction.CHECK_NETWORK ->
+                                            viewModel.refreshGeoPolicy()
+                                        DiagnosticRecoveryAction.NONE -> Unit
+                                    }
+                                }
                             )
 
                             MainDestination.LOCATIONS -> LocationsScreen(
@@ -417,7 +512,7 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                                 onToggleFavoriteProxy = { viewModel.toggleProxyFavorite(it) },
                                 onSelectVpn = { vpn ->
                                     viewModel.selectProfile(vpn.id, "VPN")
-                                    viewModel.showMessage("${vpn.name} selected. Open Protocols -> VPN Engines for engine capabilities.")
+                                    viewModel.showMessage(String.format(strings.msgSelectedVpnNoticeFormat, vpn.name))
                                     currentTab = MainDestination.HOME
                                 },
                                 onTestVpn = { viewModel.testVpnEndpoint(it) },
@@ -439,6 +534,8 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                                 buyerPurchases = buyerPurchases,
                                 sellerPurchases = sellerPurchases,
                                 sellerPayouts = sellerPayouts,
+                                buyerInquiries = buyerInquiries,
+                                sellerInquiries = sellerInquiries,
                                 favoriteIds = marketplaceFavorites,
                                 adminListings = adminListings,
                                 adminReports = adminReports,
@@ -448,6 +545,8 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                                 isBusy = isBusy,
                                 onSignInGoogle = { viewModel.signInWithGoogle(context) },
                                 onSaveListing = viewModel::saveMarketplaceListing,
+                                onSendInquiry = viewModel::sendMarketplaceInquiry,
+                                onReplyInquiry = viewModel::replyMarketplaceInquiry,
                                 onToggleListingActive = viewModel::toggleListingActive,
                                 onDeleteListing = viewModel::deleteMarketplaceListing,
                                 onToggleFavorite = viewModel::toggleMarketplaceFavorite,
@@ -474,6 +573,7 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                                 communityFavoriteIds = communityFavorites,
                                 currentUser = currentUser,
                                 testingIds = testingIds,
+                                pingingIds = pingingIds,
                                 isBusy = isBusy,
                                 onConnectProxy = { proxy ->
                                     launchWithVpnPermission {
@@ -482,12 +582,14 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                                     currentTab = MainDestination.HOME
                                 },
                                 onTestProxy = { viewModel.testProxy(it) },
+                                onStartAutoPing = viewModel::startProxyAutoPing,
+                                onCancelAutoPing = viewModel::cancelProxyAutoPing,
                                 onToggleFavoriteProxy = { viewModel.toggleProxyFavorite(it) },
                                 onDuplicateProxy = { viewModel.duplicateProxy(it) },
                                 onDeleteProxy = { viewModel.deleteProxy(it) },
                                 onSaveManualProxy = viewModel::saveManualProxy,
+                                onRefreshAllProviders = { viewModel.refreshAllProxyProviders(forceRefresh = true) },
                                 onRefreshApiSource = viewModel::refreshApiSource,
-                                onSaveApiSource = viewModel::saveApiSource,
                                 onSaveMTProto = viewModel::saveMTProto,
                                 onDeleteMTProto = viewModel::deleteMTProto,
                                 onToggleMTProtoFavorite = viewModel::toggleMTProtoFavorite,
@@ -510,6 +612,24 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                                 onReportCommunity = viewModel::reportCommunityServer,
                                 onToggleCommunityFavorite = viewModel::toggleCommunityFavorite,
                                 onShowMessage = viewModel::showMessage
+                            )
+
+                            MainDestination.SERVER_HUB -> ServerHubScreen(
+                                hubViewModel = serverHubViewModel,
+                                databaseTabContent = { sshProfiles ->
+                                    DatabaseCenterScreen(
+                                        dbViewModel = dbCenterViewModel,
+                                        sshProfiles = sshProfiles,
+                                        onUnknownHostKey = serverHubViewModel::promptUnknownHostKeyBlocking
+                                    )
+                                },
+                                hostingTabContent = { sshProfiles ->
+                                    WebHostingStudioScreen(
+                                        hostingViewModel = hostingViewModel,
+                                        sshProfiles = sshProfiles,
+                                        onUnknownHostKey = serverHubViewModel::promptUnknownHostKeyBlocking
+                                    )
+                                }
                             )
 
                             MainDestination.PROTOCOLS -> ProtocolsScreen(
@@ -580,7 +700,51 @@ fun GoatXrApp(viewModel: GoatXrViewModel) {
                                 onUpdateTheme = viewModel::updateThemeConfig,
                                 onSwitchLauncherIcon = viewModel::switchLauncherIcon,
                                 onClearHistory = viewModel::clearConnectionHistory,
-                                onClearFreeProxyCache = viewModel::clearFreeProxyCache
+                                onClearFreeProxyCache = viewModel::clearFreeProxyCache,
+                                labViewModel = labViewModel,
+                                selectedProxy = selectedProxy,
+                                onSetConnectTimeoutMs = viewModel::setConnectTimeoutMs,
+                                onSetReadTimeoutMs = viewModel::setReadTimeoutMs,
+                                onSetRetryCount = viewModel::setRetryCount,
+                                onSetRetryDelayMs = viewModel::setRetryDelayMs,
+                                onSetMtuPreset = viewModel::setMtuPreset,
+                                onSetIpRoutingPreference = viewModel::setIpRoutingPreference,
+                                onSetAutoReconnect = viewModel::setAutoReconnect,
+                                onSetDnsFallbackChain = viewModel::setDnsFallbackChainEnabled,
+                                onRequestVpnPermission = { launchWithVpnPermission { } },
+                                onShowMessage = viewModel::showMessage,
+                                fileCenterFiles = fileCenterFiles,
+                                fileCenterUploads = fileCenterUploads,
+                                pendingConfigInspection = pendingConfigInspection,
+                                onToggleCloudAttachment = viewModel::setFileCenterCloudAttachmentEnabled,
+                                onPickFileCenterConfig = {
+                                    pickFileCenterConfigLauncher.launch(arrayOf("text/*", "application/json", "application/x-openvpn-profile", "*/*"))
+                                },
+                                onPickFileCenterAttachment = {
+                                    pickFileCenterAttachmentLauncher.launch(
+                                        arrayOf("application/pdf", "image/*", "text/plain", "text/csv", "application/zip", "*/*")
+                                    )
+                                },
+                                onConfirmSaveFileCenterConfig = viewModel::confirmSaveFileCenterConfig,
+                                onDismissFileCenterConfig = viewModel::dismissFileCenterConfig,
+                                onRenameFileCenterItem = viewModel::renameFileCenterItem,
+                                onDeleteFileCenterItem = viewModel::deleteFileCenterItem,
+                                onExportFileCenterItem = { item ->
+                                    pendingExportFileId = item.id
+                                    exportFileCenterDocLauncher.launch(item.displayName)
+                                },
+                                hallOfFameSummary = hallOfFameSummary,
+                                hallOfFameSessions = hallOfFameSessions,
+                                onToggleHallOfFameNeutral = viewModel::setHallOfFameNeutralLabels,
+                                onChangeHallOfFameNickname = viewModel::setHallOfFameNickname,
+                                onShareHallOfFameCard = { aspect -> viewModel.shareHallOfFameCard(context, aspect) },
+                                experimentalApps = experimentalApps,
+                                onRefreshExperimentalApps = viewModel::refreshExperimentalApps,
+                                onToggleExperimentalApp = viewModel::toggleExperimentalApp,
+                                onSetExperimentalRoutingMode = viewModel::setExperimentalRoutingMode,
+                                onSetExperimentalModeEnabled = viewModel::setExperimentalModeEnabled,
+                                onAcceptExperimentalDisclosure = viewModel::acceptExperimentalDisclosureAndEnable,
+                                onUseStandardProxyMode = viewModel::useStandardProxyMode
                             )
                         }
                     }

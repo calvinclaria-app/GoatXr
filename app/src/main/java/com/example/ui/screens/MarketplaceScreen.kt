@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AuditEventDoc
 import com.example.data.model.MarketplaceCategory
+import com.example.data.model.MarketplaceInquiryDoc
 import com.example.data.model.MarketplaceListingDoc
 import com.example.data.model.MarketplacePurchaseDoc
 import com.example.data.model.MarketplaceReportDoc
@@ -61,10 +62,12 @@ import com.example.data.model.MarketplaceSortOrder
 import com.example.data.model.PaymentProvider
 import com.example.data.model.SellerPayoutDoc
 import com.example.data.model.SellerProfileDoc
+import com.example.data.model.VpsSpecInput
 import com.example.data.remote.GeoPolicyConfig
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalGoatStrings
 import com.example.i18n.LocaleFormatters
+import com.example.i18n.localized
 import com.example.ui.components.CircularFlagBadge
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.SectionHeader
@@ -95,6 +98,8 @@ fun MarketplaceScreen(
     buyerPurchases: List<MarketplacePurchaseDoc>,
     sellerPurchases: List<MarketplacePurchaseDoc>,
     sellerPayouts: List<SellerPayoutDoc>,
+    buyerInquiries: List<MarketplaceInquiryDoc>,
+    sellerInquiries: List<MarketplaceInquiryDoc>,
     favoriteIds: Set<String>,
     adminListings: List<MarketplaceListingDoc>,
     adminReports: List<MarketplaceReportDoc>,
@@ -117,8 +122,11 @@ fun MarketplaceScreen(
         isFree: Boolean,
         active: Boolean,
         ownershipAttested: Boolean,
-        secretConfigRaw: String
+        secretConfigRaw: String,
+        vpsSpecs: VpsSpecInput?
     ) -> Unit,
+    onSendInquiry: (MarketplaceListingDoc, String, String) -> Unit,
+    onReplyInquiry: (MarketplaceInquiryDoc, String, Boolean) -> Unit,
     onToggleListingActive: (MarketplaceListingDoc) -> Unit,
     onDeleteListing: (String) -> Unit,
     onToggleFavorite: (String, Boolean) -> Unit,
@@ -140,6 +148,8 @@ fun MarketplaceScreen(
     var editingListing by remember { mutableStateOf<MarketplaceListingDoc?>(null) }
     var showCreateEditor by remember { mutableStateOf(false) }
     var reportTarget by remember { mutableStateOf<MarketplaceListingDoc?>(null) }
+    var inquiryTarget by remember { mutableStateOf<MarketplaceListingDoc?>(null) }
+    var replyInquiryTarget by remember { mutableStateOf<MarketplaceInquiryDoc?>(null) }
     var reviewTarget by remember { mutableStateOf<MarketplacePurchaseDoc?>(null) }
     var disputeTarget by remember { mutableStateOf<MarketplacePurchaseDoc?>(null) }
 
@@ -217,6 +227,7 @@ fun MarketplaceScreen(
                 sellerListings = sellerListings,
                 sellerPurchases = sellerPurchases,
                 sellerPayouts = sellerPayouts,
+                sellerInquiries = sellerInquiries,
                 isBusy = isBusy,
                 onSignInGoogle = onSignInGoogle,
                 onOpenCreate = {
@@ -229,13 +240,15 @@ fun MarketplaceScreen(
                 },
                 onToggleActive = onToggleListingActive,
                 onDeleteListing = onDeleteListing,
-                onStripeOnboard = onRequestStripeOnboarding
+                onStripeOnboard = onRequestStripeOnboarding,
+                onOpenInquiryReply = { replyInquiryTarget = it }
             )
 
             MarketplaceTab.BUYER -> BuyerHubTab(
                 language = language,
                 currentUser = currentUser,
                 purchases = buyerPurchases,
+                buyerInquiries = buyerInquiries,
                 isBusy = isBusy,
                 onSignInGoogle = onSignInGoogle,
                 onDeliverPurchase = onDeliverPurchase,
@@ -276,6 +289,10 @@ fun MarketplaceScreen(
             onReport = {
                 detailListing = null
                 reportTarget = item
+            },
+            onContactSeller = {
+                detailListing = null
+                inquiryTarget = item
             }
         )
     }
@@ -285,12 +302,34 @@ fun MarketplaceScreen(
             existing = editingListing,
             isBusy = isBusy,
             onDismiss = { showCreateEditor = false },
-            onSave = { title, desc, cat, proto, cc, cn, city, priceCents, curr, free, active, attested, rawSecret ->
+            onSave = { title, desc, cat, proto, cc, cn, city, priceCents, curr, free, active, attested, rawSecret, vpsSpecs ->
                 onSaveListing(
                     editingListing?.id, title, desc, cat, proto, cc, cn, city,
-                    priceCents, curr, free, active, attested, rawSecret
+                    priceCents, curr, free, active, attested, rawSecret, vpsSpecs
                 )
                 showCreateEditor = false
+            }
+        )
+    }
+
+    inquiryTarget?.let { target ->
+        MarketplaceInquiryDialog(
+            listing = target,
+            onDismiss = { inquiryTarget = null },
+            onSend = { subject, msg ->
+                onSendInquiry(target, subject, msg)
+                inquiryTarget = null
+            }
+        )
+    }
+
+    replyInquiryTarget?.let { inquiry ->
+        MarketplaceInquiryReplyDialog(
+            inquiry = inquiry,
+            onDismiss = { replyInquiryTarget = null },
+            onReply = { replyText, closeAfter ->
+                onReplyInquiry(inquiry, replyText, closeAfter)
+                replyInquiryTarget = null
             }
         )
     }
@@ -346,21 +385,31 @@ private fun BrowseMarketplaceTab(
     var selectedCategory by remember { mutableStateOf<MarketplaceCategory?>(null) }
     var freeFilter by remember { mutableStateOf<Boolean?>(null) } // null = All, true = Free, false = Paid
     var sortOrder by remember { mutableStateOf(MarketplaceSortOrder.NEWEST) }
+    var minRamGb by remember { mutableStateOf(0) }
+    var selectedVirt by remember { mutableStateOf<String?>(null) }
 
-    val filtered = remember(listings, query, selectedCategory, freeFilter, sortOrder) {
+    val filtered = remember(listings, query, selectedCategory, freeFilter, sortOrder, minRamGb, selectedVirt) {
         listings.filter { item ->
             val matchesQuery = query.isBlank() ||
                 item.title.contains(query, ignoreCase = true) ||
                 item.countryName.contains(query, ignoreCase = true) ||
                 item.city.contains(query, ignoreCase = true) ||
-                item.protocol.contains(query, ignoreCase = true)
+                item.protocol.contains(query, ignoreCase = true) ||
+                item.datacenterLocation.contains(query, ignoreCase = true)
             val matchesCat = selectedCategory == null || item.category == selectedCategory?.name
             val matchesPrice = when (freeFilter) {
                 null -> true
                 true -> item.isFree || item.priceCents == 0L
                 false -> !item.isFree && item.priceCents > 0L
             }
-            matchesQuery && matchesCat && matchesPrice
+            val matchesVps = if (selectedCategory == MarketplaceCategory.VPS_VDS) {
+                val ramOk = minRamGb == 0 || item.ramGb >= minRamGb
+                val virtOk = selectedVirt == null ||
+                    item.virtualizationType.contains(selectedVirt!!, ignoreCase = true) ||
+                    item.storageType.contains(selectedVirt!!, ignoreCase = true)
+                ramOk && virtOk
+            } else true
+            matchesQuery && matchesCat && matchesPrice && matchesVps
         }.let { list ->
             when (sortOrder) {
                 MarketplaceSortOrder.NEWEST -> list.sortedByDescending { it.createdAt?.seconds ?: 0L }
@@ -428,7 +477,7 @@ private fun BrowseMarketplaceTab(
                         FilterChip(
                             selected = selectedCategory == cat,
                             onClick = { selectedCategory = cat },
-                            label = { Text(cat.label) }
+                            label = { Text(cat.localized(strings)) }
                         )
                     }
                 }
@@ -477,6 +526,14 @@ private fun BrowseMarketplaceTab(
                         )
                     }
                 }
+                if (selectedCategory == MarketplaceCategory.VPS_VDS) {
+                    VpsQuickFilterRow(
+                        minRamGb = minRamGb,
+                        onMinRamChange = { minRamGb = it },
+                        selectedVirt = selectedVirt,
+                        onVirtChange = { selectedVirt = it }
+                    )
+                }
             }
         }
 
@@ -511,7 +568,7 @@ private fun BrowseMarketplaceTab(
                                 Spacer(Modifier.height(4.dp))
                                 val avg = if (seller.ratingCount > 0) seller.ratingSum.toDouble() / seller.ratingCount else 0.0
                                 Text(
-                                    text = "★ ${LocaleFormatters.formatDecimal(avg, language)} (${seller.ratingCount}) • ${seller.completedSales} sales",
+                                    text = "★ ${LocaleFormatters.formatDecimal(avg, language)} (${seller.ratingCount}) • ${String.format(strings.marketFeaturedSalesFormat, seller.completedSales)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = tokens.cardSecondaryContentColor
                                 )
@@ -562,8 +619,10 @@ private fun BrowseMarketplaceTab(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val cityLabel = if (item.city.isBlank() || item.city.equals("Unknown", ignoreCase = true)) strings.valueUnknown else item.city
+                        val countryLabel = if (item.countryName.isBlank() || item.countryName.equals("Unknown", ignoreCase = true)) strings.valueUnknown else item.countryName
                         Text(
-                            text = "${item.protocol} • ${item.city}, ${item.countryName}",
+                            text = "${item.protocol} • $cityLabel, $countryLabel",
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.cardSecondaryContentColor,
                             maxLines = 1,
@@ -573,7 +632,7 @@ private fun BrowseMarketplaceTab(
                     IconButton(onClick = { onToggleFavorite(item) }) {
                         Icon(
                             imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Favorite",
+                            contentDescription = strings.locFilterFavorites,
                             tint = if (isFav) CrimsonAlert else tokens.cardSecondaryContentColor
                         )
                     }
@@ -587,6 +646,13 @@ private fun BrowseMarketplaceTab(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (item.category == MarketplaceCategory.VPS_VDS.name && (item.cpuCores > 0 || item.ramGb > 0)) {
+                    Spacer(Modifier.height(6.dp))
+                    StatusBadge(
+                        text = "${item.cpuCores} vCPU • ${item.ramGb}GB RAM • ${item.storageGb}GB ${item.storageType}",
+                        color = CyanElectric
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -635,13 +701,15 @@ private fun SellerHubTab(
     sellerListings: List<MarketplaceListingDoc>,
     sellerPurchases: List<MarketplacePurchaseDoc>,
     sellerPayouts: List<SellerPayoutDoc>,
+    sellerInquiries: List<MarketplaceInquiryDoc>,
     isBusy: Boolean,
     onSignInGoogle: () -> Unit,
     onOpenCreate: () -> Unit,
     onEditListing: (MarketplaceListingDoc) -> Unit,
     onToggleActive: (MarketplaceListingDoc) -> Unit,
     onDeleteListing: (String) -> Unit,
-    onStripeOnboard: () -> Unit
+    onStripeOnboard: () -> Unit,
+    onOpenInquiryReply: (MarketplaceInquiryDoc) -> Unit
 ) {
     val strings = LocalGoatStrings.current
     val tokens = LocalGoatTokens.current
@@ -671,7 +739,7 @@ private fun SellerHubTab(
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
                     title = strings.marketSellerStatsTitle,
-                    subtitle = "${sellerProfile?.displayName ?: currentUser.displayName ?: "Seller"}",
+                    subtitle = sellerProfile?.displayName ?: currentUser.displayName ?: strings.marketSellerDefault,
                     trailing = {
                         Button(
                             onClick = onOpenCreate,
@@ -735,7 +803,7 @@ private fun SellerHubTab(
                         )
                     }
                     OutlinedButton(onClick = onStripeOnboard, enabled = !isBusy) {
-                        Text("Stripe Connect", maxLines = 1)
+                        Text(strings.marketStripeConnectBtn, maxLines = 1)
                     }
                 }
             }
@@ -782,10 +850,21 @@ private fun SellerHubTab(
             }
         }
 
+        if (sellerInquiries.isNotEmpty()) {
+            item {
+                InquiriesLedgerCard(
+                    inquiries = sellerInquiries,
+                    isSellerView = true,
+                    onOpenReply = onOpenInquiryReply,
+                    modifier = Modifier.widthIn(max = 640.dp)
+                )
+            }
+        }
+
         if (sellerPayouts.isNotEmpty()) {
             item {
                 GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                    Text("Payout Ledger", style = MaterialTheme.typography.titleSmall, color = tokens.cardContentColor)
+                    Text(strings.marketPayoutLedger, style = MaterialTheme.typography.titleSmall, color = tokens.cardContentColor)
                     Spacer(Modifier.height(6.dp))
                     sellerPayouts.forEach { p ->
                         Text(
@@ -805,6 +884,7 @@ private fun BuyerHubTab(
     language: AppLanguage,
     currentUser: FirebaseUser?,
     purchases: List<MarketplacePurchaseDoc>,
+    buyerInquiries: List<MarketplaceInquiryDoc>,
     isBusy: Boolean,
     onSignInGoogle: () -> Unit,
     onDeliverPurchase: (MarketplacePurchaseDoc) -> Unit,
@@ -924,6 +1004,16 @@ private fun BuyerHubTab(
                         )
                     }
                 }
+            }
+        }
+
+        if (buyerInquiries.isNotEmpty()) {
+            item {
+                InquiriesLedgerCard(
+                    inquiries = buyerInquiries,
+                    isSellerView = false,
+                    modifier = Modifier.widthIn(max = 640.dp)
+                )
             }
         }
     }

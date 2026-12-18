@@ -11,6 +11,7 @@ import com.example.data.model.EncryptedListingSecretDoc
 import com.example.data.model.GeoAccessPolicyDoc
 import com.example.data.model.MarketplaceCategory
 import com.example.data.model.MarketplaceFavoriteDoc
+import com.example.data.model.MarketplaceInquiryDoc
 import com.example.data.model.MarketplaceListingDoc
 import com.example.data.model.MarketplacePurchaseDoc
 import com.example.data.model.MarketplaceReportDoc
@@ -20,6 +21,7 @@ import com.example.data.model.ProtocolType
 import com.example.data.model.SellerPayoutDoc
 import com.example.data.model.SellerProfileDoc
 import com.example.data.model.SellerReviewDoc
+import com.example.data.model.VpsSpecInput
 import com.example.data.model.handleFirestoreError
 import com.example.data.remote.PaymentCheckoutResult
 import com.example.data.remote.PaymentGatewayClient
@@ -177,6 +179,24 @@ class MarketplaceRepository(
             .catch { emit(emptyList()) }
     }
 
+    fun observeBuyerInquiries(buyerId: String): Flow<List<MarketplaceInquiryDoc>> {
+        if (buyerId.isBlank() || auth.currentUser?.uid != buyerId) return emptyFlow()
+        return db.collection("marketplace_inquiries")
+            .whereEqualTo("buyerId", buyerId)
+            .snapshots()
+            .map { it.toObjects(MarketplaceInquiryDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .catch { emit(emptyList()) }
+    }
+
+    fun observeSellerInquiries(sellerId: String): Flow<List<MarketplaceInquiryDoc>> {
+        if (sellerId.isBlank() || auth.currentUser?.uid != sellerId) return emptyFlow()
+        return db.collection("marketplace_inquiries")
+            .whereEqualTo("sellerId", sellerId)
+            .snapshots()
+            .map { it.toObjects(MarketplaceInquiryDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .catch { emit(emptyList()) }
+    }
+
     suspend fun createOrUpdateListing(
         existingId: String?,
         title: String,
@@ -191,7 +211,8 @@ class MarketplaceRepository(
         isFree: Boolean,
         active: Boolean,
         ownershipAttested: Boolean,
-        secretConfigRaw: String
+        secretConfigRaw: String,
+        vpsSpecs: VpsSpecInput? = null
     ): Result<String> {
         return try {
             val uid = requireUid()
@@ -203,10 +224,18 @@ class MarketplaceRepository(
 
             val secretTrimmed = secretConfigRaw.trim()
             if (existingId == null) {
-                require(secretTrimmed.length >= 6) { "Enter valid connection URI/configuration to store encrypted." }
-                val parsed = ProfileImportParser.parseContent(secretTrimmed, "Marketplace", emptySet())
-                if (parsed.totalEntries > 0 && parsed.validEntries == 0) {
-                    return Result.failure(IllegalArgumentException("Provided profile config could not be validated."))
+                require(secretTrimmed.length >= 6) {
+                    if (category == MarketplaceCategory.VPS_VDS) {
+                        "Enter VPS handoff/provisioning instructions to store encrypted until purchase."
+                    } else {
+                        "Enter valid connection URI/configuration to store encrypted."
+                    }
+                }
+                if (category != MarketplaceCategory.VPS_VDS) {
+                    val parsed = ProfileImportParser.parseContent(secretTrimmed, "Marketplace", emptySet())
+                    if (parsed.totalEntries > 0 && parsed.validEntries == 0) {
+                        return Result.failure(IllegalArgumentException("Provided profile config could not be validated."))
+                    }
                 }
             }
 
@@ -255,53 +284,84 @@ class MarketplaceRepository(
             val listingId = existingId ?: UUID.randomUUID().toString().replace("-", "_")
             val listingRef = db.collection("marketplace_listings").document(listingId)
 
+            val vps = if (category == MarketplaceCategory.VPS_VDS) (vpsSpecs ?: VpsSpecInput()) else null
             if (existingId == null) {
-                listingRef.set(
-                    mapOf(
-                        "sellerId" to uid,
-                        "sellerName" to sellerDisplayName,
-                        "sellerRatingAvg" to 0.0,
-                        "sellerRatingCount" to 0L,
-                        "title" to title.trim().take(120),
-                        "description" to description.trim().take(1000),
-                        "category" to category.name,
-                        "protocol" to protocol.uppercase().take(40),
-                        "transportType" to "TCP/UDP",
-                        "countryCode" to countryCode.trim().uppercase().ifBlank { "UN" }.take(8),
-                        "countryName" to countryName.trim().ifBlank { "Unknown" }.take(80),
-                        "city" to city.trim().ifBlank { "Unknown" }.take(80),
-                        "priceCents" to if (isFree) 0L else priceCents,
-                        "currency" to currency.trim().uppercase().ifBlank { "USD" }.take(3),
-                        "isFree" to isFree,
-                        "active" to active,
-                        "moderationStatus" to "APPROVED",
-                        "endpointHash" to endpointHash,
-                        "verifiedEndpoint" to false,
-                        "salesCount" to 0L,
-                        "favoriteCount" to 0L,
-                        "reportCount" to 0L,
-                        "ownershipAttested" to true,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val baseCreate = linkedMapOf<String, Any>(
+                    "sellerId" to uid,
+                    "sellerName" to sellerDisplayName,
+                    "sellerRatingAvg" to 0.0,
+                    "sellerRatingCount" to 0L,
+                    "title" to title.trim().take(120),
+                    "description" to description.trim().take(1000),
+                    "category" to category.name,
+                    "protocol" to protocol.uppercase().take(40),
+                    "transportType" to "TCP/UDP",
+                    "countryCode" to countryCode.trim().uppercase().ifBlank { "UN" }.take(8),
+                    "countryName" to countryName.trim().ifBlank { "Unknown" }.take(80),
+                    "city" to city.trim().ifBlank { "Unknown" }.take(80),
+                    "priceCents" to if (isFree) 0L else priceCents,
+                    "currency" to currency.trim().uppercase().ifBlank { "USD" }.take(3),
+                    "isFree" to isFree,
+                    "active" to active,
+                    "moderationStatus" to "APPROVED",
+                    "endpointHash" to endpointHash,
+                    "verifiedEndpoint" to false,
+                    "salesCount" to 0L,
+                    "favoriteCount" to 0L,
+                    "reportCount" to 0L,
+                    "ownershipAttested" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (vps != null) {
+                    baseCreate["cpuCores"] = vps.cpuCores.coerceIn(1, 512)
+                    baseCreate["ramGb"] = vps.ramGb.coerceIn(1, 4096)
+                    baseCreate["storageGb"] = vps.storageGb.coerceIn(5, 100000)
+                    baseCreate["storageType"] = vps.storageType.trim().take(40)
+                    baseCreate["networkSpeed"] = vps.networkSpeed.trim().take(40)
+                    baseCreate["trafficAllowance"] = vps.trafficAllowance.trim().take(60)
+                    baseCreate["datacenterLocation"] = vps.datacenterLocation.trim().take(80)
+                    baseCreate["virtualizationType"] = vps.virtualizationType.trim().take(40)
+                    baseCreate["availableOs"] = vps.availableOs.trim().take(120)
+                    baseCreate["rootAccessIncluded"] = vps.rootAccessIncluded
+                    baseCreate["billingPeriod"] = vps.billingPeriod.trim().take(40)
+                    baseCreate["supportDetails"] = vps.supportDetails.trim().take(240)
+                    baseCreate["termsOfService"] = vps.termsOfService.trim().take(300)
+                    baseCreate["availabilityStatus"] = vps.availabilityStatus.trim().take(40)
+                }
+                listingRef.set(baseCreate).await()
             } else {
-                listingRef.update(
-                    mapOf(
-                        "title" to title.trim().take(120),
-                        "description" to description.trim().take(1000),
-                        "category" to category.name,
-                        "protocol" to protocol.uppercase().take(40),
-                        "countryCode" to countryCode.trim().uppercase().ifBlank { "UN" }.take(8),
-                        "countryName" to countryName.trim().ifBlank { "Unknown" }.take(80),
-                        "city" to city.trim().ifBlank { "Unknown" }.take(80),
-                        "priceCents" to if (isFree) 0L else priceCents,
-                        "currency" to currency.trim().uppercase().ifBlank { "USD" }.take(3),
-                        "isFree" to isFree,
-                        "active" to active,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updates = linkedMapOf<String, Any>(
+                    "title" to title.trim().take(120),
+                    "description" to description.trim().take(1000),
+                    "category" to category.name,
+                    "protocol" to protocol.uppercase().take(40),
+                    "countryCode" to countryCode.trim().uppercase().ifBlank { "UN" }.take(8),
+                    "countryName" to countryName.trim().ifBlank { "Unknown" }.take(80),
+                    "city" to city.trim().ifBlank { "Unknown" }.take(80),
+                    "priceCents" to if (isFree) 0L else priceCents,
+                    "currency" to currency.trim().uppercase().ifBlank { "USD" }.take(3),
+                    "isFree" to isFree,
+                    "active" to active,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (vps != null) {
+                    updates["cpuCores"] = vps.cpuCores.coerceIn(1, 512)
+                    updates["ramGb"] = vps.ramGb.coerceIn(1, 4096)
+                    updates["storageGb"] = vps.storageGb.coerceIn(5, 100000)
+                    updates["storageType"] = vps.storageType.trim().take(40)
+                    updates["networkSpeed"] = vps.networkSpeed.trim().take(40)
+                    updates["trafficAllowance"] = vps.trafficAllowance.trim().take(60)
+                    updates["datacenterLocation"] = vps.datacenterLocation.trim().take(80)
+                    updates["virtualizationType"] = vps.virtualizationType.trim().take(40)
+                    updates["availableOs"] = vps.availableOs.trim().take(120)
+                    updates["rootAccessIncluded"] = vps.rootAccessIncluded
+                    updates["billingPeriod"] = vps.billingPeriod.trim().take(40)
+                    updates["supportDetails"] = vps.supportDetails.trim().take(240)
+                    updates["termsOfService"] = vps.termsOfService.trim().take(300)
+                    updates["availabilityStatus"] = vps.availabilityStatus.trim().take(40)
+                }
+                listingRef.update(updates).await()
             }
 
             if (secretTrimmed.isNotBlank()) {
@@ -471,6 +531,33 @@ class MarketplaceRepository(
             val plaintext = KeystoreCryptoManager.decrypt(secretDoc.encryptedConfigPayload)
             require(plaintext.isNotBlank()) { "Decryption failed or key mismatch." }
 
+            if (purchase.protocol.uppercase() in setOf("VPS", "VDS", "SSH", "RDP")) {
+                val sshRegex = Regex("""^(?:ssh|rdp)://(?:([^:@/\s]+)(?::([^@/\s]+))?@)?([a-zA-Z0-9._-]+)(?::(\d{1,5}))?""", RegexOption.IGNORE_CASE)
+                val firstLine = plaintext.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+                val match = sshRegex.find(firstLine)
+                val hostFromLine = match?.groupValues?.getOrNull(3)?.takeIf { it.isNotBlank() }
+                    ?: Regex("""\b([a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|\d{1,3}(?:\.\d{1,3}){3})\b""").find(plaintext)?.groupValues?.getOrNull(1)
+                    ?: "pending-handoff.local"
+                val port = match?.groupValues?.getOrNull(4)?.toIntOrNull()?.takeIf { it in 1..65535 }
+                    ?: if (purchase.protocol.equals("RDP", ignoreCase = true)) 3389 else 22
+                val username = match?.groupValues?.getOrNull(1).orEmpty().ifBlank { "ubuntu" }
+                val rawPass = match?.groupValues?.getOrNull(2).orEmpty()
+                val mappedProto = if (purchase.protocol.equals("RDP", ignoreCase = true)) "RDP" else "SSH"
+
+                localDb.serverProfileDao().upsert(
+                    com.example.data.local.ServerProfileEntity(
+                        name = purchase.listingTitle.ifBlank { "VPS Server" },
+                        protocol = mappedProto,
+                        host = hostFromLine,
+                        port = port,
+                        username = username,
+                        encryptedPassword = if (rawPass.isNotBlank()) KeystoreCryptoManager.encrypt(rawPass) else "",
+                        notes = "Marketplace ${purchase.protocol} handoff:\n${plaintext.take(1500)}"
+                    )
+                )
+                return Result.success(1)
+            }
+
             val parsed = ProfileImportParser.parseContent(plaintext, "Marketplace: ${purchase.listingTitle}", emptySet())
             var imported = 0
             parsed.candidates.filter { it.isValid }.forEach { c ->
@@ -604,6 +691,73 @@ class MarketplaceRepository(
             ).await()
             Result.success(Unit)
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendMarketplaceInquiry(
+        listing: MarketplaceListingDoc,
+        subject: String,
+        message: String
+    ): Result<String> {
+        return try {
+            val uid = requireUid()
+            require(listing.sellerId != uid) { "You cannot send an inquiry to your own listing." }
+            val cleanSubject = subject.trim()
+            val cleanMessage = message.trim()
+            require(cleanSubject.length in 2..120) { "Inquiry subject must be 2-120 characters." }
+            require(cleanMessage.length in 3..1000) { "Inquiry message must be 3-1000 characters." }
+
+            val inquiryId = UUID.randomUUID().toString().replace("-", "_")
+            val buyerName = (auth.currentUser?.displayName ?: "Verified Buyer").take(80)
+            db.collection("marketplace_inquiries").document(inquiryId).set(
+                mapOf(
+                    "listingId" to listing.id,
+                    "listingTitle" to listing.title.take(120),
+                    "buyerId" to uid,
+                    "buyerName" to buyerName,
+                    "sellerId" to listing.sellerId,
+                    "subject" to cleanSubject,
+                    "message" to cleanMessage,
+                    "replyMessage" to "",
+                    "status" to "OPEN",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            logAuditEvent(uid, "INQUIRY_SENT", "marketplace_inquiries", inquiryId, cleanSubject.take(60))
+            Result.success(inquiryId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "marketplace_inquiries")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun replyMarketplaceInquiry(
+        inquiry: MarketplaceInquiryDoc,
+        replyText: String,
+        closeInquiry: Boolean = false
+    ): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            require(uid == inquiry.sellerId) { "Only the seller can reply to this inquiry." }
+            val cleanReply = replyText.trim()
+            require(cleanReply.length in 1..1000) { "Reply must be 1-1000 characters." }
+            val nextStatus = if (closeInquiry) "CLOSED" else "REPLIED"
+            db.collection("marketplace_inquiries").document(inquiry.id).update(
+                mapOf(
+                    "replyMessage" to cleanReply,
+                    "status" to nextStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "marketplace_inquiries/${inquiry.id}")
             Result.failure(e)
         }
     }

@@ -120,6 +120,20 @@
         "endpointHash": { "type": "string" },
         "verifiedEndpoint": { "type": "boolean" },
         "ownershipAttested": { "type": "boolean" },
+        "cpuCores": { "type": "integer" },
+        "ramGb": { "type": "integer" },
+        "storageGb": { "type": "integer" },
+        "storageType": { "type": "string" },
+        "networkSpeed": { "type": "string" },
+        "trafficAllowance": { "type": "string" },
+        "datacenterLocation": { "type": "string" },
+        "virtualizationType": { "type": "string" },
+        "availableOs": { "type": "string" },
+        "rootAccessIncluded": { "type": "boolean" },
+        "billingPeriod": { "type": "string" },
+        "supportDetails": { "type": "string" },
+        "termsOfService": { "type": "string" },
+        "availabilityStatus": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -158,6 +172,25 @@
       },
       "required": ["buyerId", "sellerId", "listingId", "amountCents", "paymentProvider", "paymentStatus", "deliveryStatus", "idempotencyKey", "createdAt", "updatedAt"]
     },
+    "MarketplaceInquiry": {
+      "title": "MarketplaceInquiry",
+      "description": "Protected buyer-seller inquiry thread scoped strictly to the buyer, seller, and admins.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string" },
+        "listingTitle": { "type": "string" },
+        "buyerId": { "type": "string" },
+        "buyerName": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "replyMessage": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REPLIED", "CLOSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "listingTitle", "buyerId", "buyerName", "sellerId", "subject", "message", "replyMessage", "status", "createdAt", "updatedAt"]
+    },
     "GeoAccessPolicy": {
       "title": "GeoAccessPolicy",
       "description": "Backend-managed regional blocking rules and platform fee settings.",
@@ -182,6 +215,7 @@
     "/marketplace_listings/{listingId}": { "schema": { "$ref": "#/entities/MarketplaceListing" }, "description": "Marketplace catalog metadata." },
     "/encrypted_listing_secrets/{listingId}": { "schema": { "$ref": "#/entities/EncryptedListingSecret" }, "description": "Encrypted secrets unlocked only after verified purchase." },
     "/marketplace_purchases/{purchaseId}": { "schema": { "$ref": "#/entities/MarketplacePurchase" }, "description": "Purchase orders & delivery state." },
+    "/marketplace_inquiries/{inquiryId}": { "schema": { "$ref": "#/entities/MarketplaceInquiry" }, "description": "Buyer-seller pre-sale/support inquiries." },
     "/geo_access_policy/{policyId}": { "schema": { "$ref": "#/entities/GeoAccessPolicy" }, "description": "Admin-managed country access & fee policy." }
   }
 }

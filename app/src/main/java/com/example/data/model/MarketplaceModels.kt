@@ -14,6 +14,7 @@ enum class MarketplaceCategory(val label: String, val protocols: List<String>) {
     SOCKS("SOCKS4 / SOCKS5", listOf("SOCKS5", "SOCKS4")),
     HTTP_PROXY("HTTP / HTTPS Proxy", listOf("HTTPS", "HTTP")),
     MTPROTO("Telegram MTProto Proxy", listOf("MTPROTO")),
+    VPS_VDS("VPS / VDS Server", listOf("VPS", "VDS", "SSH", "RDP")),
     OTHER("Other Supported Profiles", listOf("OTHER"))
 }
 
@@ -43,6 +44,23 @@ enum class MarketplaceSortOrder {
     POPULAR,
     PRICE_LOW
 }
+
+data class VpsSpecInput(
+    val cpuCores: Int = 2,
+    val ramGb: Int = 4,
+    val storageGb: Int = 60,
+    val storageType: String = "NVMe",
+    val networkSpeed: String = "1 Gbps",
+    val trafficAllowance: String = "Unlimited / Fair Use",
+    val datacenterLocation: String = "",
+    val virtualizationType: String = "KVM",
+    val availableOs: String = "Ubuntu 24.04 / Debian 12 / Rocky 9",
+    val rootAccessIncluded: Boolean = true,
+    val billingPeriod: String = "Monthly",
+    val supportDetails: String = "",
+    val termsOfService: String = "",
+    val availabilityStatus: String = "IN_STOCK"
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -95,6 +113,38 @@ data class MarketplaceListingDoc(
     val favoriteCount: Long = 0L,
     val reportCount: Long = 0L,
     val ownershipAttested: Boolean = false,
+    // V5.0 Optional VPS / VDS Listing Specifications (no secret/password fields ever stored here)
+    val cpuCores: Int = 0,
+    val ramGb: Int = 0,
+    val storageGb: Int = 0,
+    val storageType: String = "",
+    val networkSpeed: String = "",
+    val trafficAllowance: String = "",
+    val datacenterLocation: String = "",
+    val virtualizationType: String = "",
+    val availableOs: String = "",
+    val rootAccessIncluded: Boolean = true,
+    val billingPeriod: String = "",
+    val supportDetails: String = "",
+    val termsOfService: String = "",
+    val availabilityStatus: String = "IN_STOCK",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class MarketplaceInquiryDoc(
+    @DocumentId val id: String = "",
+    val listingId: String = "",
+    val listingTitle: String = "",
+    val buyerId: String = "",
+    val buyerName: String = "",
+    val sellerId: String = "",
+    val subject: String = "",
+    val message: String = "",
+    val replyMessage: String = "",
+    val status: String = "OPEN", // OPEN, REPLIED, CLOSED
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

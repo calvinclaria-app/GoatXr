@@ -47,7 +47,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.NetworkStatus
 import com.example.data.model.ServerLiveStatus
 import com.example.i18n.AppLanguage
+import com.example.i18n.LocalGoatStrings
 import com.example.i18n.LocaleFormatters
+import com.example.i18n.localized
 import com.example.ui.components.CircularFlagBadge
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.StatusBadge
@@ -90,8 +92,11 @@ fun LiveServerDetailDialog(
     onConnect: () -> Unit
 ) {
     val tokens = LocalGoatTokens.current
+    val strings = LocalGoatStrings.current
     val statusColor = liveStatusColor(entry.liveStatus)
     val netColor = networkStatusColor(entry.networkStatus)
+    val displayCountry = entry.countryName.takeIf { !it.equals("Unknown", ignoreCase = true) } ?: strings.valueUnknown
+    val displayCity = entry.city.takeIf { !it.equals("Unknown", ignoreCase = true) } ?: strings.valueUnknown
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -127,7 +132,7 @@ fun LiveServerDetailDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${entry.countryName} (${entry.countryCode}) • ${entry.city}",
+                            text = "$displayCountry (${entry.countryCode}) • $displayCity",
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.cardSecondaryContentColor,
                             maxLines = 1,
@@ -142,7 +147,7 @@ fun LiveServerDetailDialog(
                     ) {
                         Icon(
                             imageVector = if (entry.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Favorite server",
+                            contentDescription = strings.locFilterFavorites,
                             tint = if (entry.favorite) AmberWarn else tokens.cardSecondaryContentColor
                         )
                     }
@@ -154,7 +159,7 @@ fun LiveServerDetailDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close detail"
+                            contentDescription = strings.cancel
                         )
                     }
                 }
@@ -180,12 +185,12 @@ fun LiveServerDetailDialog(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (isTesting) "TESTING" else entry.liveStatus.label,
+                            text = if (isTesting) strings.detailTesting else entry.liveStatus.localized(strings),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = statusColor
                         )
                     }
-                    StatusBadge(text = entry.networkStatus.label, color = netColor)
+                    StatusBadge(text = entry.networkStatus.localized(strings), color = netColor)
                     StatusBadge(text = entry.protocolRaw, color = VioletAura)
                 }
 
@@ -193,35 +198,35 @@ fun LiveServerDetailDialog(
 
                 // Key-Value Telemetry Card
                 GoatGlassCard(contentPadding = 12.dp) {
-                    DetailSpecRow("Endpoint IP / Host", entry.host, isMono = true)
-                    DetailSpecRow("Port", entry.port.toString(), isMono = true)
-                    DetailSpecRow("Protocol", entry.protocol.displayName)
-                    DetailSpecRow("Source", entry.sourceLabel)
+                    DetailSpecRow(strings.detailEndpointHost, entry.host, isMono = true)
+                    DetailSpecRow(strings.detailPort, entry.port.toString(), isMono = true)
+                    DetailSpecRow(strings.detailProtocol, entry.protocol.displayName)
+                    DetailSpecRow(strings.detailSource, entry.sourceLabel)
                     DetailSpecRow(
-                        label = "Measured Ping",
+                        label = strings.detailMeasuredPing,
                         value = if (entry.latencyMs != null) {
-                            val tier = entry.latencyTier?.label?.let { " • $it" }.orEmpty()
+                            val tier = entry.latencyTier?.localized(strings)?.let { " • $it" }.orEmpty()
                             "${entry.latencyMs} ms$tier"
                         } else {
-                            "Not measured"
+                            strings.proxyPingIdle
                         },
                         valueColor = if (entry.latencyMs != null) statusColor else tokens.cardSecondaryContentColor,
                         isMono = true
                     )
                     DetailSpecRow(
-                        label = "Reachability",
-                        value = entry.verificationStatus.label
+                        label = strings.detailReachability,
+                        value = entry.verificationStatus.localized(strings)
                     )
                     DetailSpecRow(
-                        label = "Network Status",
-                        value = "${entry.networkStatus.label} (probe only — separate from VPN tunnel)",
+                        label = strings.detailNetworkStatus,
+                        value = "${entry.networkStatus.localized(strings)} (${strings.detailProbeOnlyNote})",
                         valueColor = netColor
                     )
                     DetailSpecRow(
-                        label = "Last Tested",
+                        label = strings.detailLastTested,
                         value = entry.lastTestedAt?.let {
                             LocaleFormatters.formatDateTime(it, language)
-                        } ?: "Not tested yet"
+                        } ?: strings.detailNotTestedYet
                     )
                 }
 
@@ -244,10 +249,9 @@ fun LiveServerDetailDialog(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (entry.protocol.isLegacyUnsafe) {
-                                "PPTP is cryptographically broken and disabled in GoatXr."
+                                strings.detailPptpDisabled
                             } else {
-                                "${entry.protocol.displayName} endpoint reachability is monitored live, " +
-                                    "but full VPN tunnel execution requires linking its native JNI core."
+                                String.format(strings.detailVpnNativeNotice, entry.protocol.displayName)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = AmberWarn
@@ -282,7 +286,7 @@ fun LiveServerDetailDialog(
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isTesting) "Testing…" else "Retest")
+                        Text(if (isTesting) strings.detailTesting else strings.detailRetest)
                     }
 
                     Button(
@@ -295,7 +299,7 @@ fun LiveServerDetailDialog(
                     ) {
                         Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (entry.isEngineConnectable) "Connect" else "Engine N/A")
+                        Text(if (entry.isEngineConnectable) strings.btnConnect else strings.detailEngineNa)
                     }
                 }
             }

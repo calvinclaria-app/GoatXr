@@ -25,13 +25,19 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.Star
@@ -68,7 +74,13 @@ import com.example.data.local.ApplicationFilterEntity
 import com.example.data.local.BackupMetadataEntity
 import com.example.data.local.ConnectionHistoryEntity
 import com.example.data.local.DnsConfigurationEntity
+import com.example.data.local.FileUploadMetadataEntity
+import com.example.data.local.IpRoutingPreference
+import com.example.data.local.LocalFileMetadataEntity
+import com.example.data.local.ProxyProfileEntity
+import com.example.data.local.SelectedApplicationEntity
 import com.example.data.local.UserPreferencesSnapshot
+import com.example.data.local.VerifiedConnectionSessionEntity
 import com.example.data.local.WebshareAccountEntity
 import com.example.data.model.ApiResponseFormat
 import com.example.data.model.AppCategoryGroup
@@ -76,8 +88,16 @@ import com.example.data.model.AppRoutingMode
 import com.example.data.model.ConnectionTelemetry
 import com.example.data.model.DnsMode
 import com.example.data.model.LauncherIconOption
+import com.example.data.repository.FileConfigInspectionResult
+import com.example.data.repository.HallOfFameSummary
 import com.example.i18n.AppLanguage
+import com.example.i18n.GoatStrings
 import com.example.i18n.LocalGoatStrings
+import com.example.i18n.localized
+import com.example.i18n.localizedDesc
+import com.example.i18n.localizedLabel
+import com.example.i18n.localizedSubtitle
+import com.example.i18n.localizedTitle
 import com.example.security.UrlSecurityValidator
 import com.example.security.UrlValidationResult
 import com.example.ui.components.GoatGlassCard
@@ -92,7 +112,9 @@ import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.theme.ThemeConfiguration
 import com.example.ui.theme.TurquoiseVivid
 import com.example.ui.theme.VioletAura
+import com.example.ui.viewmodel.ConnectionLabViewModel
 import com.example.util.DevicePackageHelper
+import com.example.util.ShareCardAspect
 import com.google.firebase.auth.FirebaseUser
 
 enum class SettingsSubRoute(val title: String, val subtitle: String, val icon: ImageVector) {
@@ -101,15 +123,21 @@ enum class SettingsSubRoute(val title: String, val subtitle: String, val icon: I
     ACCOUNT("Account & Sync", "Guest Mode or Google Sign-In via Credential Manager", Icons.Rounded.AccountCircle),
     VIP("VIP Membership", "Ad-free core promise & supporter status", Icons.Rounded.Star),
     DNS("DNS Management", "Cloudflare, Google, OpenDNS, DoH/DoT & leak guard", Icons.Rounded.Dns),
+    CONNECTION_LAB("Connection Lab", "Socket protection, DoH/DoT, MTU, timeouts & diagnostics", Icons.Rounded.BugReport),
     APP_FILTER("Smart App Filter", "Per-app VPN bypass or include routing", Icons.Rounded.Apps),
+    EXPERIMENTAL_LAB("GoatXr Experimental Lab", "App Convert — VpnService per-app routing (no APK patching)", Icons.Rounded.Science),
     API_MANAGER("Custom API Manager", "Configure external proxy API feeds & refresh rules", Icons.Rounded.SettingsApplications),
     WEBSHARE("Webshare Provider", "Manage Keystore-encrypted Webshare API tokens", Icons.Rounded.CloudQueue),
+    FILE_CENTER("GoatXr File Center", "Safe SAF config, ZIP & document inspection", Icons.Rounded.FolderOpen),
+    HALL_OF_FAME("Hall of Fame", "Verified tunnel uptime tiers & share cards", Icons.Rounded.EmojiEvents),
+    BACKEND_STATUS("Backend & Sync Status", "Firebase Auth, Firestore & optional API status", Icons.Rounded.CloudSync),
     BACKUP_SYNC("Backup & Sync", "Encrypted .gxbackup local/Drive & Firestore sync", Icons.Rounded.Backup),
     APPEARANCE("Appearance", "System/Dark/Light/Colored Cards, 8 card colors & styles", Icons.Rounded.Palette),
     APP_ICON("App Icon", "Switch between 5 custom GoatXr launcher icons", Icons.Rounded.Star),
     SECURITY("Security & Privacy", "Keystore encryption status, history & cache cleanup", Icons.Rounded.Security),
     ADMIN("Admin Moderation", "Geo access/exit policies, listings & reports", Icons.Rounded.AdminPanelSettings),
-    ABOUT("About GoatXr", "Your Network. Your Rules.", Icons.Rounded.Info)
+    ABOUT("About GoatXr", "Your Network. Your Rules.", Icons.Rounded.Info),
+    OPEN_SOURCE("Open Source & Licenses", "Repository license status, release notes & notices", Icons.Rounded.Gavel)
 }
 
 @Composable
@@ -153,7 +181,43 @@ fun SettingsRootScreen(
     onUpdateTheme: (ThemeConfiguration) -> Unit,
     onSwitchLauncherIcon: (LauncherIconOption) -> Unit,
     onClearHistory: () -> Unit,
-    onClearFreeProxyCache: () -> Unit
+    onClearFreeProxyCache: () -> Unit,
+    labViewModel: ConnectionLabViewModel,
+    selectedProxy: ProxyProfileEntity?,
+    onSetConnectTimeoutMs: (Int) -> Unit,
+    onSetReadTimeoutMs: (Int) -> Unit,
+    onSetRetryCount: (Int) -> Unit,
+    onSetRetryDelayMs: (Int) -> Unit,
+    onSetMtuPreset: (Int) -> Unit,
+    onSetIpRoutingPreference: (IpRoutingPreference) -> Unit,
+    onSetAutoReconnect: (Boolean) -> Unit,
+    onSetDnsFallbackChain: (Boolean) -> Unit,
+    onRequestVpnPermission: () -> Unit,
+    onShowMessage: (String) -> Unit,
+    // V8.1 File Center, Hall of Fame & Experimental App Convert parameters
+    fileCenterFiles: List<LocalFileMetadataEntity>,
+    fileCenterUploads: List<FileUploadMetadataEntity>,
+    pendingConfigInspection: FileConfigInspectionResult?,
+    onToggleCloudAttachment: (Boolean) -> Unit,
+    onPickFileCenterConfig: () -> Unit,
+    onPickFileCenterAttachment: () -> Unit,
+    onConfirmSaveFileCenterConfig: (FileConfigInspectionResult) -> Unit,
+    onDismissFileCenterConfig: () -> Unit,
+    onRenameFileCenterItem: (String, String) -> Unit,
+    onDeleteFileCenterItem: (String) -> Unit,
+    onExportFileCenterItem: (LocalFileMetadataEntity) -> Unit,
+    hallOfFameSummary: HallOfFameSummary,
+    hallOfFameSessions: List<VerifiedConnectionSessionEntity>,
+    onToggleHallOfFameNeutral: (Boolean) -> Unit,
+    onChangeHallOfFameNickname: (String) -> Unit,
+    onShareHallOfFameCard: (ShareCardAspect) -> Unit,
+    experimentalApps: List<SelectedApplicationEntity>,
+    onRefreshExperimentalApps: () -> Unit,
+    onToggleExperimentalApp: (SelectedApplicationEntity) -> Unit,
+    onSetExperimentalRoutingMode: (AppRoutingMode) -> Unit,
+    onSetExperimentalModeEnabled: (Boolean) -> Unit,
+    onAcceptExperimentalDisclosure: () -> Unit,
+    onUseStandardProxyMode: () -> Unit
 ) {
     val strings = LocalGoatStrings.current
 
@@ -161,13 +225,8 @@ fun SettingsRootScreen(
         BackHandler { onNavigateSubRoute(SettingsSubRoute.HUB) }
     }
 
-    val localizedTitle = when (subRoute) {
-        SettingsSubRoute.HUB -> strings.settingsTitle
-        SettingsSubRoute.LANGUAGE -> strings.settingsLanguageTitle
-        SettingsSubRoute.APPEARANCE -> strings.settingsAppearanceTitle
-        SettingsSubRoute.ADMIN -> strings.adminPanelTitle
-        else -> subRoute.title
-    }
+    val localizedTitle = subRoute.localizedTitle(strings)
+    val localizedSubtitle = subRoute.localizedSubtitle(strings)
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (subRoute != SettingsSubRoute.HUB) {
@@ -187,7 +246,7 @@ fun SettingsRootScreen(
                 Column {
                     Text(localizedTitle, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = subRoute.subtitle,
+                        text = localizedSubtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -230,12 +289,39 @@ fun SettingsRootScreen(
                 onValidateDns = onValidateDns,
                 onToggleLeakProtection = onSetDnsLeakProtection
             )
+            SettingsSubRoute.CONNECTION_LAB -> ConnectionLabScreen(
+                labViewModel = labViewModel,
+                prefs = prefs,
+                telemetry = telemetry,
+                selectedProxy = selectedProxy,
+                activeDns = dnsConfigs.firstOrNull { it.active },
+                onSetConnectTimeoutMs = onSetConnectTimeoutMs,
+                onSetReadTimeoutMs = onSetReadTimeoutMs,
+                onSetRetryCount = onSetRetryCount,
+                onSetRetryDelayMs = onSetRetryDelayMs,
+                onSetMtuPreset = onSetMtuPreset,
+                onSetIpRoutingPreference = onSetIpRoutingPreference,
+                onSetAutoReconnect = onSetAutoReconnect,
+                onSetDnsFallbackChain = onSetDnsFallbackChain,
+                onRequestVpnPermission = onRequestVpnPermission,
+                onShowMessage = onShowMessage
+            )
             SettingsSubRoute.APP_FILTER -> AppFilterSubScreen(
                 apps = appFilters,
                 routingMode = prefs.appRoutingMode,
                 onRefreshApps = onRefreshInstalledApps,
                 onToggleApp = onToggleAppFilter,
                 onSetRoutingMode = onSetAppRoutingMode
+            )
+            SettingsSubRoute.EXPERIMENTAL_LAB -> AppConvertScreen(
+                prefs = prefs,
+                selectedApps = experimentalApps,
+                onRefreshApps = onRefreshExperimentalApps,
+                onToggleApp = onToggleExperimentalApp,
+                onSetRoutingMode = onSetExperimentalRoutingMode,
+                onSetExperimentalModeEnabled = onSetExperimentalModeEnabled,
+                onAcceptDisclosureAndEnable = onAcceptExperimentalDisclosure,
+                onUseStandardProxyInstead = onUseStandardProxyMode
             )
             SettingsSubRoute.API_MANAGER -> ApiManagerSubScreen(
                 sources = apiSources,
@@ -245,6 +331,35 @@ fun SettingsRootScreen(
                 onDelete = onDeleteApiSource
             )
             SettingsSubRoute.WEBSHARE -> onOpenWebshareHub()
+            SettingsSubRoute.FILE_CENTER -> FileCenterScreen(
+                files = fileCenterFiles,
+                uploadMetadata = fileCenterUploads,
+                cloudAttachmentEnabled = prefs.fileCenterCloudAttachmentEnabled,
+                pendingConfigInspection = pendingConfigInspection,
+                onToggleCloudAttachment = onToggleCloudAttachment,
+                onPickConfigFile = onPickFileCenterConfig,
+                onPickAttachmentFile = onPickFileCenterAttachment,
+                onConfirmSaveConfig = onConfirmSaveFileCenterConfig,
+                onDismissConfigInspection = onDismissFileCenterConfig,
+                onRenameFile = onRenameFileCenterItem,
+                onDeleteFile = onDeleteFileCenterItem,
+                onExportFile = onExportFileCenterItem
+            )
+            SettingsSubRoute.HALL_OF_FAME -> HallOfFameScreen(
+                summary = hallOfFameSummary,
+                sessions = hallOfFameSessions,
+                language = prefs.language,
+                useNeutralLabels = prefs.hallOfFameNeutralLabels,
+                nickname = prefs.hallOfFameShareNickname,
+                onToggleNeutralLabels = onToggleHallOfFameNeutral,
+                onNicknameChange = onChangeHallOfFameNickname,
+                onShareCard = onShareHallOfFameCard
+            )
+            SettingsSubRoute.BACKEND_STATUS -> BackendStatusScreen(
+                currentUser = currentUser,
+                language = prefs.language,
+                backupCount = backupHistory.size
+            )
             SettingsSubRoute.BACKUP_SYNC -> BackupSyncSubScreen(
                 currentUser = currentUser,
                 prefs = prefs,
@@ -275,7 +390,10 @@ fun SettingsRootScreen(
                 isSignedIn = currentUser != null
             )
             SettingsSubRoute.ADMIN -> onOpenAdminPanel()
-            SettingsSubRoute.ABOUT -> AboutGoatXrSubScreen()
+            SettingsSubRoute.ABOUT -> AboutGoatXrSubScreen(
+                onOpenOpenSource = { onNavigateSubRoute(SettingsSubRoute.OPEN_SOURCE) }
+            )
+            SettingsSubRoute.OPEN_SOURCE -> OpenSourceLicensesScreen()
         }
     }
 }
@@ -313,18 +431,15 @@ private fun SettingsHubList(
             }
         }
         items(entries, key = { it.name }) { entry ->
-            val title = when (entry) {
-                SettingsSubRoute.LANGUAGE -> strings.settingsLanguageTitle
-                SettingsSubRoute.APPEARANCE -> strings.settingsAppearanceTitle
-                SettingsSubRoute.ADMIN -> strings.adminPanelTitle
-                else -> entry.title
-            }
+            val title = entry.localizedTitle(strings)
+            val subtitle = entry.localizedSubtitle(strings)
             val extra = when (entry) {
                 SettingsSubRoute.LANGUAGE -> prefs.language.nativeName
-                SettingsSubRoute.APPEARANCE -> "${prefs.themeConfig.themeMode.name} • ${prefs.themeConfig.cardColor.label.substringBefore(" ")}"
-                SettingsSubRoute.APP_ICON -> prefs.launcherIcon.label
+                SettingsSubRoute.APPEARANCE -> "${prefs.themeConfig.themeMode.localized(strings)} • ${prefs.themeConfig.cardColor.localized(strings)}"
+                SettingsSubRoute.APP_ICON -> prefs.launcherIcon.localizedLabel(strings)
                 SettingsSubRoute.ACCOUNT -> if (currentUser != null) strings.settingsGoogleLinked else strings.settingsGuestLabel
-                SettingsSubRoute.ADMIN -> "ADMIN"
+                SettingsSubRoute.EXPERIMENTAL_LAB -> if (prefs.experimentalModeEnabled && prefs.experimentalDisclosureAccepted) "ACTIVE" else "STANDARD"
+                SettingsSubRoute.ADMIN -> strings.marketTabAdmin
                 else -> null
             }
             GoatGlassCard(
@@ -342,7 +457,7 @@ private fun SettingsHubList(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(title, style = MaterialTheme.typography.titleSmall, color = tokens.cardContentColor)
                         Text(
-                            text = if (entry == SettingsSubRoute.LANGUAGE) strings.settingsLanguageSubtitle else entry.subtitle,
+                            text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.cardSecondaryContentColor
                         )
@@ -371,6 +486,7 @@ private fun AccountSubScreen(
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit
 ) {
+    val strings = LocalGoatStrings.current
     var confirmDelete by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -382,12 +498,12 @@ private fun AccountSubScreen(
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 if (currentUser == null) {
-                    StatusBadge(text = "GUEST MODE ACTIVE", color = AmberWarn)
+                    StatusBadge(text = strings.accGuestBadge, color = AmberWarn)
                     Spacer(Modifier.height(8.dp))
-                    Text("Local-First Guest Session", style = MaterialTheme.typography.titleMedium)
+                    Text(strings.accGuestSessionTitle, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "All manual proxies, VPN configs, MTProto profiles, DNS rules, and themes work locally in Guest Mode. Sign in with Google to unlock GoatXr Community publishing and encrypted cloud backup.",
+                        text = strings.accGuestSessionBody,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -397,12 +513,12 @@ private fun AccountSubScreen(
                         enabled = !isBusy,
                         modifier = Modifier.testTag("google_signin_button")
                     ) {
-                        Text("Sign in with Google")
+                        Text(strings.settingsSignInGoogle)
                     }
                 } else {
-                    StatusBadge(text = "GOOGLE ACCOUNT LINKED", color = EmeraldSafe)
+                    StatusBadge(text = strings.settingsGoogleLinked, color = EmeraldSafe)
                     Spacer(Modifier.height(8.dp))
-                    Text(currentUser.displayName ?: "Google User", style = MaterialTheme.typography.titleMedium)
+                    Text(currentUser.displayName ?: strings.settingsGoogleLinked, style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = currentUser.email ?: currentUser.uid,
                         style = MonoMetricStyle,
@@ -411,10 +527,10 @@ private fun AccountSubScreen(
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onMigrateGuest, enabled = !isBusy) {
-                            Text("Sync Guest Data")
+                            Text(strings.accSyncGuestBtn)
                         }
                         OutlinedButton(onClick = onSignOut, enabled = !isBusy) {
-                            Text("Sign Out")
+                            Text(strings.settingsSignOut)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -423,7 +539,7 @@ private fun AccountSubScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
                         enabled = !isBusy
                     ) {
-                        Text("Delete Account & Cloud Data")
+                        Text(strings.accDeleteAccountBtn)
                     }
                 }
             }
@@ -433,10 +549,8 @@ private fun AccountSubScreen(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete Account Permanently?") },
-            text = {
-                Text("This permanently deletes your encrypted Firestore cloud backup, community favorites, and Firebase account. Local profiles remain untouched until you remove them.")
-            },
+            title = { Text(strings.accDeleteConfirmTitle) },
+            text = { Text(strings.accDeleteConfirmBody) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -444,15 +558,16 @@ private fun AccountSubScreen(
                         onDeleteAccount()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert)
-                ) { Text("Delete") }
+                ) { Text(strings.delete) }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(strings.cancel) } }
         )
     }
 }
 
 @Composable
 private fun VipMembershipSubScreen() {
+    val strings = LocalGoatStrings.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -461,12 +576,12 @@ private fun VipMembershipSubScreen() {
     ) {
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                StatusBadge(text = "AD-FREE ALWAYS", color = EmeraldSafe)
+                StatusBadge(text = strings.vipAlwaysFreeBadge, color = EmeraldSafe)
                 Spacer(Modifier.height(8.dp))
-                Text("Free Tier (Full Core Networking)", style = MaterialTheme.typography.titleMedium)
+                Text(strings.vipFreeTierTitle, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "• Zero ads, zero connection timers, zero artificial speed caps\n• Manual SOCKS5, HTTPS, HTTP, SOCKS4 & Telegram MTProto\n• Free Proxy API, Webshare Token Import, GitHub/SAF Import\n• All 5 themes & 5 custom launcher icons included free",
+                    text = strings.vipFreeTierBullets,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -477,12 +592,12 @@ private fun VipMembershipSubScreen() {
                 modifier = Modifier.widthIn(max = 640.dp),
                 highlightBorder = AmberWarn.copy(alpha = 0.45f)
             ) {
-                StatusBadge(text = "SUPPORTER / VIP INFRASTRUCTURE", color = AmberWarn)
+                StatusBadge(text = strings.vipSupporterBadge, color = AmberWarn)
                 Spacer(Modifier.height(8.dp))
-                Text("VIP Membership Status: Not Active", style = MaterialTheme.typography.titleMedium)
+                Text(strings.vipInactiveTitle, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Optional supporter tiers help fund managed official GoatXr relay nodes and priority encrypted sync without ever restricting free user-configured tunnels. Google Play Billing is not configured in this build, so no simulated purchases or fake entitlements are offered.",
+                    text = strings.vipInactiveBody,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -501,6 +616,7 @@ private fun DnsManagementSubScreen(
     onValidateDns: (DnsConfigurationEntity) -> Unit,
     onToggleLeakProtection: (Boolean) -> Unit
 ) {
+    val strings = LocalGoatStrings.current
     var showAddDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -517,9 +633,9 @@ private fun DnsManagementSubScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("TUN DNS Leak Guard", style = MaterialTheme.typography.titleSmall)
+                        Text(strings.dnsLeakGuardTitle, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Intercepts UDP port 53 traffic inside Android TUN and forwards exclusively to your active resolver.",
+                            text = strings.dnsLeakGuardBody,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -530,7 +646,7 @@ private fun DnsManagementSubScreen(
                 Button(onClick = { showAddDialog = true }, modifier = Modifier.testTag("add_custom_dns_button")) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Add Custom DNS")
+                    Text(strings.dnsAddCustom)
                 }
             }
         }
@@ -554,11 +670,11 @@ private fun DnsManagementSubScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (dns.active) StatusBadge(text = "ACTIVE", color = EmeraldSafe)
+                    if (dns.active) StatusBadge(text = strings.dnsActiveBadge, color = EmeraldSafe)
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val modeLabel = enumValues<DnsMode>().firstOrNull { it.name == dns.dnsMode }?.label ?: dns.dnsMode
+                    val modeLabel = enumValues<DnsMode>().firstOrNull { it.name == dns.dnsMode }?.localized(strings) ?: dns.dnsMode
                     StatusBadge(text = modeLabel, color = VioletAura)
                     if (dns.lastLatencyMs != null) {
                         StatusBadge(text = "${dns.lastLatencyMs} ms", color = CyanElectric)
@@ -566,10 +682,10 @@ private fun DnsManagementSubScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onValidateDns(dns) }) { Text("Test DNS") }
+                    OutlinedButton(onClick = { onValidateDns(dns) }) { Text(strings.dnsTestBtn) }
                     if (!dns.isPreset) {
                         IconButton(onClick = { onDeleteCustomDns(dns.id) }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete DNS", tint = CrimsonAlert)
+                            Icon(Icons.Rounded.Delete, contentDescription = strings.delete, tint = CrimsonAlert)
                         }
                     }
                 }
@@ -586,22 +702,22 @@ private fun DnsManagementSubScreen(
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
-            title = { Text("Custom DNS Profile") },
+            title = { Text(strings.dnsCustomDialogTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
-                    OutlinedTextField(value = primary, onValueChange = { primary = it }, label = { Text("Primary DNS IP") }, singleLine = true)
-                    OutlinedTextField(value = secondary, onValueChange = { secondary = it }, label = { Text("Secondary DNS IP (optional)") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.manualProfileName) }, singleLine = true)
+                    OutlinedTextField(value = primary, onValueChange = { primary = it }, label = { Text(strings.dnsPrimaryIp) }, singleLine = true)
+                    OutlinedTextField(value = secondary, onValueChange = { secondary = it }, label = { Text(strings.dnsSecondaryIpOpt) }, singleLine = true)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(DnsMode.entries) { m ->
-                            FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.name) })
+                            FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.localized(strings)) })
                         }
                     }
                     if (mode != DnsMode.STANDARD_DNS) {
                         OutlinedTextField(
                             value = dohUrl,
                             onValueChange = { dohUrl = it },
-                            label = { Text("DoH HTTPS URL or DoT Host") },
+                            label = { Text("DoH HTTPS URL / DoT") },
                             singleLine = true
                         )
                     }
@@ -613,9 +729,9 @@ private fun DnsManagementSubScreen(
                         onSaveCustomDns(null, name, primary, secondary, mode.name, dohUrl)
                         showAddDialog = false
                     }
-                }) { Text("Save") }
+                }) { Text(strings.save) }
             },
-            dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text(strings.cancel) } }
         )
     }
 }
@@ -629,6 +745,7 @@ private fun AppFilterSubScreen(
     onSetRoutingMode: (AppRoutingMode) -> Unit
 ) {
     val context = LocalContext.current
+    val strings = LocalGoatStrings.current
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<AppCategoryGroup?>(null) }
 
@@ -653,11 +770,11 @@ private fun AppFilterSubScreen(
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
-                    title = "Per-App Tunnel Mode",
-                    subtitle = routingMode.description,
+                    title = strings.appFilterModeTitle,
+                    subtitle = routingMode.localizedDesc(strings),
                     trailing = {
                         IconButton(onClick = onRefreshApps) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Rescan installed apps")
+                            Icon(Icons.Rounded.Refresh, contentDescription = strings.refresh)
                         }
                     }
                 )
@@ -667,7 +784,7 @@ private fun AppFilterSubScreen(
                         FilterChip(
                             selected = routingMode == mode,
                             onClick = { onSetRoutingMode(mode) },
-                            label = { Text(mode.label) }
+                            label = { Text(mode.localizedLabel(strings)) }
                         )
                     }
                 }
@@ -676,7 +793,7 @@ private fun AppFilterSubScreen(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Search installed apps…") },
+                    label = { Text(strings.appFilterSearchHint) },
                     singleLine = true
                 )
                 Spacer(Modifier.height(8.dp))
@@ -685,14 +802,14 @@ private fun AppFilterSubScreen(
                         FilterChip(
                             selected = selectedCategory == null,
                             onClick = { selectedCategory = null },
-                            label = { Text("All (${apps.size})") }
+                            label = { Text("${strings.locFilterAll} (${apps.size})") }
                         )
                     }
                     items(AppCategoryGroup.entries) { cat ->
                         FilterChip(
                             selected = selectedCategory == cat,
                             onClick = { selectedCategory = cat },
-                            label = { Text(cat.label) }
+                            label = { Text(cat.localized(strings)) }
                         )
                     }
                 }
@@ -738,6 +855,7 @@ private fun ApiManagerSubScreen(
     onSave: (ApiSourceEntity) -> Unit,
     onDelete: (String) -> Unit
 ) {
+    val strings = LocalGoatStrings.current
     var showDialog by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<ApiSourceEntity?>(null) }
 
@@ -750,8 +868,8 @@ private fun ApiManagerSubScreen(
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
-                    title = "Proxy API Endpoints",
-                    subtitle = "Default ChillyProxy feed plus custom JSON/Text proxy APIs",
+                    title = strings.apiManagerTitle,
+                    subtitle = strings.apiManagerSubtitle,
                     trailing = {
                         Button(onClick = {
                             editing = null
@@ -759,7 +877,7 @@ private fun ApiManagerSubScreen(
                         }) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Add API")
+                            Text(strings.apiAddBtn)
                         }
                     }
                 )
@@ -784,22 +902,22 @@ private fun ApiManagerSubScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "${src.lastEntryCount} entries • ${src.lastStatusMessage}",
+                    text = "${src.lastEntryCount} ${strings.webshareProxiesSuffix} • ${src.lastStatusMessage}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onRefresh(src) }, enabled = !isBusy) {
-                        Text("Test & Fetch")
+                        Text(strings.apiTestFetch)
                     }
                     OutlinedButton(onClick = {
                         editing = src
                         showDialog = true
-                    }) { Text("Edit") }
+                    }) { Text(strings.edit) }
                     if (!src.isBuiltInDefault) {
                         IconButton(onClick = { onDelete(src.id) }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete API source", tint = CrimsonAlert)
+                            Icon(Icons.Rounded.Delete, contentDescription = strings.delete, tint = CrimsonAlert)
                         }
                     }
                 }
@@ -823,28 +941,28 @@ private fun ApiManagerSubScreen(
 
         AlertDialog(
             onDismissRequest = { showDialog = false },
-            title = { Text(if (editing == null) "Add Custom Proxy API" else "Edit ${editing?.name}") },
+            title = { Text(if (editing == null) strings.apiAddBtn else "${strings.edit}: ${editing?.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Source Name") }, singleLine = true)
-                    OutlinedTextField(value = url, onValueChange = { url = it; errorText = null }, label = { Text("HTTPS Endpoint URL") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.manualProfileName) }, singleLine = true)
+                    OutlinedTextField(value = url, onValueChange = { url = it; errorText = null }, label = { Text("HTTPS URL") }, singleLine = true)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(ApiResponseFormat.entries) { f ->
-                            FilterChip(selected = format == f, onClick = { format = f }, label = { Text(f.label) })
+                            FilterChip(selected = format == f, onClick = { format = f }, label = { Text(f.localized(strings)) })
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = hostField,
                             onValueChange = { hostField = it },
-                            label = { Text("Host Field") },
+                            label = { Text(strings.manualHostIp) },
                             modifier = Modifier.weight(1f),
                             singleLine = true
                         )
                         OutlinedTextField(
                             value = portField,
                             onValueChange = { portField = it },
-                            label = { Text("Port Field") },
+                            label = { Text(strings.manualPort) },
                             modifier = Modifier.weight(1f),
                             singleLine = true
                         )
@@ -853,7 +971,7 @@ private fun ApiManagerSubScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = allowHttp, onCheckedChange = { allowHttp = it })
                             Text(
-                                text = "I explicitly consent to insecure HTTP (plaintext) for this URL.",
+                                text = strings.importAllowHttpConsent,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = AmberWarn
                             )
@@ -867,7 +985,7 @@ private fun ApiManagerSubScreen(
             confirmButton = {
                 Button(onClick = {
                     if (name.isBlank()) {
-                        errorText = "Source name is required."
+                        errorText = strings.manualProfileName
                         return@Button
                     }
                     when (val validation = UrlSecurityValidator.validateRemoteUrl(url, allowHttp)) {
@@ -885,15 +1003,15 @@ private fun ApiManagerSubScreen(
                             showDialog = false
                         }
                         is UrlValidationResult.RequiresHttpConsent -> {
-                            errorText = "Check explicit HTTP consent above or switch URL to HTTPS."
+                            errorText = strings.importAllowHttpConsent
                         }
                         is UrlValidationResult.Invalid -> {
                             errorText = validation.reason
                         }
                     }
-                }) { Text("Save") }
+                }) { Text(strings.save) }
             },
-            dismissButton = { TextButton(onClick = { showDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showDialog = false }) { Text(strings.cancel) } }
         )
     }
 }

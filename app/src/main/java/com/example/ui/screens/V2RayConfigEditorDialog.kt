@@ -74,6 +74,7 @@ import com.example.data.model.ProtocolType
 import com.example.data.remote.V2RayConfigHelper
 import com.example.data.remote.V2RayValidationResult
 import com.example.data.remote.ValidatedV2RayPreview
+import com.example.i18n.LocalGoatStrings
 import com.example.security.KeystoreCryptoManager
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.StatusBadge
@@ -164,6 +165,7 @@ fun ModernVpnConfigEditorDialog(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val tokens = LocalGoatTokens.current
+    val strings = LocalGoatStrings.current
 
     var profileName by remember { mutableStateOf(initial?.name.orEmpty()) }
     var configText by remember {
@@ -181,15 +183,15 @@ fun ModernVpnConfigEditorDialog(
             runCatching {
                 val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
                 if (text.length > 2 * 1024 * 1024) {
-                    toolbarMessage = "Selected file exceeds 2 MB safety limit."
+                    toolbarMessage = if (strings.languageCode == "tr") "Seçilen dosya 2 MB sınırını aşıyor." else "Selected file exceeds 2 MB safety limit."
                 } else {
                     configText = text
                     validationResult = V2RayConfigHelper.validateAndParseConfig(text, profileName)
                     validatedSnapshot = if (validationResult?.isValid == true) text else null
-                    toolbarMessage = "Loaded ${uri.lastPathSegment ?: "file"}"
+                    toolbarMessage = uri.lastPathSegment ?: "ok"
                 }
             }.onFailure {
-                toolbarMessage = "Unable to read file: ${it.localizedMessage}"
+                toolbarMessage = it.localizedMessage
             }
         }
     }
@@ -226,11 +228,11 @@ fun ModernVpnConfigEditorDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (initial == null) "Modern V2Ray & VPN Config Editor" else "Edit ${initial.name}",
+                            text = if (initial == null) strings.editorCreateTitle else "${strings.editorEditPrefix} ${initial.name}",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "V2Ray JSON, VLESS, VMess, Trojan, Shadowsocks, WireGuard, OpenVPN",
+                            text = strings.editorSubtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.cardSecondaryContentColor
                         )
@@ -239,7 +241,7 @@ fun ModernVpnConfigEditorDialog(
                         onClick = onDismiss,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close editor")
+                        Icon(Icons.Rounded.Close, contentDescription = strings.cancel)
                     }
                 }
 
@@ -249,7 +251,7 @@ fun ModernVpnConfigEditorDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("editor_profile_name_input"),
-                    label = { Text("Profile Name (auto-filled if blank)") },
+                    label = { Text(strings.editorProfileNameOpt) },
                     singleLine = true
                 )
 
@@ -262,23 +264,23 @@ fun ModernVpnConfigEditorDialog(
                 ) {
                     ToolbarActionChip(
                         icon = Icons.Rounded.ContentPaste,
-                        label = "Paste",
+                        label = strings.editorPaste,
                         testTag = "editor_paste_button",
                         onClick = {
                             val clip = clipboard.getText()?.text.orEmpty()
                             if (clip.isBlank()) {
-                                toolbarMessage = "Clipboard is empty."
+                                toolbarMessage = if (strings.languageCode == "tr") "Pano boş." else "Clipboard is empty."
                             } else {
                                 configText = clip
                                 validationResult = null
                                 validatedSnapshot = null
-                                toolbarMessage = "Pasted ${clip.length} chars — tap Validate."
+                                toolbarMessage = null
                             }
                         }
                     )
                     ToolbarActionChip(
                         icon = Icons.Rounded.FileOpen,
-                        label = "Import File",
+                        label = strings.editorImportFile,
                         testTag = "editor_import_file_button",
                         onClick = {
                             filePicker.launch(arrayOf("application/json", "text/*", "application/octet-stream", "*/*"))
@@ -286,7 +288,7 @@ fun ModernVpnConfigEditorDialog(
                     )
                     ToolbarActionChip(
                         icon = Icons.Rounded.AutoFixHigh,
-                        label = "Format JSON",
+                        label = strings.editorFormatJson,
                         testTag = "editor_format_json_button",
                         onClick = {
                             V2RayConfigHelper.formatJsonIfValid(configText)
@@ -294,7 +296,7 @@ fun ModernVpnConfigEditorDialog(
                                     configText = formatted
                                     validationResult = null
                                     validatedSnapshot = null
-                                    toolbarMessage = "JSON formatted cleanly — tap Validate."
+                                    toolbarMessage = null
                                 }
                                 .onFailure { err ->
                                     toolbarMessage = err.message
@@ -303,7 +305,7 @@ fun ModernVpnConfigEditorDialog(
                     )
                     ToolbarActionChip(
                         icon = Icons.Rounded.VerifiedUser,
-                        label = "Validate",
+                        label = strings.editorValidate,
                         accent = CyanElectric,
                         testTag = "editor_validate_button",
                         onClick = {
@@ -314,15 +316,15 @@ fun ModernVpnConfigEditorDialog(
                                 result.preview?.let { p ->
                                     if (profileName.isBlank()) profileName = p.profileName
                                 }
-                                "Configuration validated."
+                                null
                             } else {
-                                "Validation failed."
+                                strings.editorValidationErrorsTitle
                             }
                         }
                     )
                     ToolbarActionChip(
                         icon = Icons.Rounded.Clear,
-                        label = "Clear",
+                        label = strings.editorClear,
                         accent = CrimsonAlert,
                         testTag = "editor_clear_button",
                         onClick = {
@@ -407,7 +409,7 @@ fun ModernVpnConfigEditorDialog(
                             Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = CrimsonAlert, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Validation Errors (Not Saved)",
+                                text = strings.editorValidationErrorsTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = CrimsonAlert
                             )
@@ -433,7 +435,7 @@ fun ModernVpnConfigEditorDialog(
                     value = notes,
                     onValueChange = { notes = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Notes (optional)") },
+                    label = { Text(strings.editorNotesOpt) },
                     singleLine = true
                 )
 
@@ -447,7 +449,7 @@ fun ModernVpnConfigEditorDialog(
                         onClick = onDismiss,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
-                        Text("Cancel")
+                        Text(strings.cancel)
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(
@@ -470,7 +472,7 @@ fun ModernVpnConfigEditorDialog(
                             .minimumInteractiveComponentSize()
                             .testTag("editor_save_button")
                     ) {
-                        Text("Save Profile")
+                        Text(strings.editorSaveProfile)
                     }
                 }
             }
@@ -511,6 +513,7 @@ private fun ToolbarActionChip(
 @Composable
 private fun ValidatedConfigPreviewCard(preview: ValidatedV2RayPreview) {
     val tokens = LocalGoatTokens.current
+    val strings = LocalGoatStrings.current
     GoatGlassCard(
         highlightBorder = EmeraldSafe.copy(alpha = 0.7f),
         contentPadding = 12.dp
@@ -524,7 +527,7 @@ private fun ValidatedConfigPreviewCard(preview: ValidatedV2RayPreview) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldSafe, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "Validated Profile Preview",
+                    text = strings.editorValidatedPreviewTitle,
                     style = MaterialTheme.typography.titleSmall,
                     color = EmeraldSafe
                 )
@@ -532,19 +535,13 @@ private fun ValidatedConfigPreviewCard(preview: ValidatedV2RayPreview) {
             StatusBadge(text = preview.protocolSubtype, color = VioletAura)
         }
         Spacer(Modifier.height(6.dp))
-        PreviewField("Profile Name", preview.profileName)
-        PreviewField("Protocol", "${preview.protocol.displayName} (${preview.protocolSubtype})")
-        PreviewField("Server", preview.host, mono = true)
-        PreviewField("Port", preview.port.toString(), mono = true)
-        PreviewField("TLS / Security", preview.tlsInfo)
-        PreviewField("Transport", preview.transport.uppercase())
-        PreviewField("Credentials (Masked)", preview.maskedCredential, mono = true, accent = AmberWarn)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Secrets stay encrypted via Android Keystore and are masked in preview. Tap Save Profile to store (inactive until connected).",
-            style = MaterialTheme.typography.labelSmall,
-            color = tokens.cardSecondaryContentColor
-        )
+        PreviewField(strings.manualProfileName, preview.profileName)
+        PreviewField(strings.detailProtocol, "${preview.protocol.displayName} (${preview.protocolSubtype})")
+        PreviewField(strings.manualHostIp, preview.host, mono = true)
+        PreviewField(strings.detailPort, preview.port.toString(), mono = true)
+        PreviewField("TLS", preview.tlsInfo)
+        PreviewField(strings.protoTabTransport, preview.transport.uppercase())
+        PreviewField(strings.editorSecretsEncryptedNote, preview.maskedCredential, mono = true, accent = AmberWarn)
     }
 }
 

@@ -244,3 +244,125 @@ test("Community report & favorite require valid parent profile and owner match",
     alice.collection("community_favorites").where("userId", "==", BOB_UID).get()
   );
 });
+
+test("Marketplace VPS_VDS listing validation and protected inquiry isolation", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlie = testEnv.authenticatedContext("charlie_3").firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    alice.collection("marketplace_listings").doc("vps_1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice Host",
+      title: "Frankfurt 4 vCPU NVMe KVM VPS",
+      description: "Managed Linux KVM node with IPv4 and SSH key onboarding.",
+      category: "VPS_VDS",
+      protocol: "VPS",
+      countryCode: "DE",
+      countryName: "Germany",
+      city: "Frankfurt",
+      priceCents: 1499,
+      currency: "USD",
+      isFree: false,
+      active: true,
+      moderationStatus: "APPROVED",
+      endpointHash: "0123456789abcdef0123456789abcdef",
+      verifiedEndpoint: false,
+      salesCount: 0,
+      favoriteCount: 0,
+      reportCount: 0,
+      ownershipAttested: true,
+      cpuCores: 4,
+      ramGb: 8,
+      storageGb: 120,
+      storageType: "NVMe",
+      networkSpeed: "1 Gbps",
+      trafficAllowance: "10 TB",
+      datacenterLocation: "Frankfurt FRA1",
+      virtualizationType: "KVM",
+      availableOs: "Ubuntu 24.04 / Debian 12",
+      rootAccessIncluded: true,
+      billingPeriod: "Monthly",
+      availabilityStatus: "IN_STOCK",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Invalid out-of-range CPU count rejected
+  await assertFails(
+    alice.collection("marketplace_listings").doc("vps_1").update({
+      cpuCores: 9999,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Self-inquiry rejected
+  await assertFails(
+    alice.collection("marketplace_inquiries").doc("inq_self").set({
+      listingId: "vps_1",
+      listingTitle: "Frankfurt 4 vCPU NVMe KVM VPS",
+      buyerId: ALICE_UID,
+      buyerName: "Alice",
+      sellerId: ALICE_UID,
+      subject: "Question",
+      message: "Can I message myself?",
+      replyMessage: "",
+      status: "OPEN",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Ghost id field rejected
+  await assertFails(
+    bob.collection("marketplace_inquiries").doc("inq_ghost").set({
+      id: "inq_ghost",
+      listingId: "vps_1",
+      listingTitle: "Frankfurt 4 vCPU NVMe KVM VPS",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      subject: "BGP question",
+      message: "Do you offer reverse DNS?",
+      replyMessage: "",
+      status: "OPEN",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid buyer inquiry succeeds
+  await assertSucceeds(
+    bob.collection("marketplace_inquiries").doc("inq_1").set({
+      listingId: "vps_1",
+      listingTitle: "Frankfurt 4 vCPU NVMe KVM VPS",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      subject: "rDNS question",
+      message: "Do you support PTR / reverse DNS?",
+      replyMessage: "",
+      status: "OPEN",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Charlie (uninvolved third user) cannot read or list Bob/Alice inquiries
+  await assertFails(charlie.collection("marketplace_inquiries").doc("inq_1").get());
+  await assertFails(
+    charlie.collection("marketplace_inquiries").where("sellerId", "==", ALICE_UID).get()
+  );
+
+  // Seller Alice can reply & transition status
+  await assertSucceeds(
+    alice.collection("marketplace_inquiries").doc("inq_1").update({
+      replyMessage: "Yes, PTR records are configurable from your panel.",
+      status: "REPLIED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+

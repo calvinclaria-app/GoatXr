@@ -192,7 +192,8 @@ fun GoatXrLogo(
 }
 
 /**
- * Circular Country Flag Badge. Displays verified ISO flag or clean '?' badge when unverified.
+ * Circular Country Flag Badge backed by cached SVG assets from RestCountries.
+ * Displays an ISO-2/globe fallback when country code is unverified or offline.
  */
 @Composable
 fun CircularFlagBadge(
@@ -200,40 +201,12 @@ fun CircularFlagBadge(
     modifier: Modifier = Modifier,
     size: Dp = 36.dp
 ) {
-    val flagEmoji = countryCodeToFlag(countryCode)
-    val bg = if (flagEmoji != null) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(bg)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = flagEmoji ?: "?",
-            style = if (flagEmoji != null) {
-                MaterialTheme.typography.titleMedium
-            } else {
-                MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-            },
-            color = MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-fun countryCodeToFlag(code: String?): String? {
-    val clean = code?.trim()?.uppercase() ?: return null
-    if (clean.length != 2 || clean == "UN" || clean == "XX" || !clean.all { it in 'A'..'Z' }) {
-        return null
-    }
-    val first = Character.codePointAt(clean, 0) - 0x41 + 0x1F1E6
-    val second = Character.codePointAt(clean, 1) - 0x41 + 0x1F1E6
-    return String(Character.toChars(first)) + String(Character.toChars(second))
+    CountryFlag(
+        countryCode = countryCode,
+        modifier = modifier,
+        size = size,
+        circular = true
+    )
 }
 
 @Composable

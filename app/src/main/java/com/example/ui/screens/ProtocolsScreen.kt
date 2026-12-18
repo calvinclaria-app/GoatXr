@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.VpnProfileEntity
 import com.example.data.model.ProtocolType
 import com.example.data.model.VerificationStatus
+import com.example.i18n.LocalGoatStrings
+import com.example.i18n.localized
 import com.example.security.KeystoreCryptoManager
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.SectionHeader
@@ -85,6 +87,7 @@ fun ProtocolsScreen(
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = ProtocolCenterTab.entries
+    val strings = LocalGoatStrings.current
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScrollableTabRow(
@@ -96,7 +99,7 @@ fun ProtocolsScreen(
                 Tab(
                     selected = selectedTab == index,
                     onClick = { selectedTab = index },
-                    text = { Text(tab.title, modifier = Modifier.padding(horizontal = 4.dp)) }
+                    text = { Text(tab.localized(strings), modifier = Modifier.padding(horizontal = 4.dp)) }
                 )
             }
         }
@@ -128,15 +131,26 @@ private fun VpnEnginesTab(
     onTest: (VpnProfileEntity) -> Unit,
     onTryConnect: (VpnProfileEntity) -> Unit
 ) {
+    val strings = LocalGoatStrings.current
+    val isTr = strings.languageCode == "tr"
     var editing by remember { mutableStateOf<VpnProfileEntity?>(null) }
     var showDialog by remember { mutableStateOf(false) }
 
-    val engines = listOf(
-        ProtocolType.WIREGUARD to "Modern stateless UDP crypto tunnel (ChaCha20-Poly1305). Supports .conf import and TCP/UDP endpoint reachability probing.",
-        ProtocolType.OPENVPN to "TLS-based VPN supporting .ovpn configs over UDP or TCP.",
-        ProtocolType.SHADOWSOCKS to "Outline / Shadowsocks AEAD encrypted proxy protocol (ss://).",
-        ProtocolType.V2RAY to "V2Ray core family (VLESS / VMess / Trojan) over TCP, WS, or gRPC."
-    )
+    val engines = if (isTr) {
+        listOf(
+            ProtocolType.WIREGUARD to "Modern durumsuz UDP şifreli tünel (ChaCha20-Poly1305). .conf içe aktarma ve TCP/UDP uç nokta erişim yoklaması destekler.",
+            ProtocolType.OPENVPN to "UDP veya TCP üzerinden .ovpn yapılandırmalarını destekleyen TLS tabanlı VPN.",
+            ProtocolType.SHADOWSOCKS to "Outline / Shadowsocks AEAD şifreli proxy protokolü (ss://).",
+            ProtocolType.V2RAY to "TCP, WS veya gRPC üzerinden çalışan V2Ray çekirdek ailesi (VLESS / VMess / Trojan)."
+        )
+    } else {
+        listOf(
+            ProtocolType.WIREGUARD to "Modern stateless UDP crypto tunnel (ChaCha20-Poly1305). Supports .conf import and TCP/UDP endpoint reachability probing.",
+            ProtocolType.OPENVPN to "TLS-based VPN supporting .ovpn configs over UDP or TCP.",
+            ProtocolType.SHADOWSOCKS to "Outline / Shadowsocks AEAD encrypted proxy protocol (ss://).",
+            ProtocolType.V2RAY to "V2Ray core family (VLESS / VMess / Trojan) over TCP, WS, or gRPC."
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -152,11 +166,11 @@ private fun VpnEnginesTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Info, contentDescription = null, tint = AmberWarn)
                     Spacer(Modifier.width(8.dp))
-                    Text("Honest Engine Execution Status", style = MaterialTheme.typography.titleSmall, color = AmberWarn)
+                    Text(strings.protoHonestTitle, style = MaterialTheme.typography.titleSmall, color = AmberWarn)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "GoatXr parses, encrypts, stores, and probes endpoints for WireGuard, OpenVPN, Outline/Shadowsocks, and V2Ray. Full in-app tunnel execution requires linking each native JNI core; GoatXr will never pretend a non-integrated VPN engine is connected.",
+                    text = strings.protoHonestBody,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -166,8 +180,8 @@ private fun VpnEnginesTab(
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
-                    title = "Saved VPN Engine Configs",
-                    subtitle = "${profiles.size} stored configs (Keystore-encrypted blobs)",
+                    title = strings.protoSavedTitle,
+                    subtitle = String.format(strings.protoSavedSubtitleFormat, profiles.size),
                     trailing = {
                         Button(
                             onClick = {
@@ -178,7 +192,7 @@ private fun VpnEnginesTab(
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Add Config")
+                            Text(strings.protoAddConfig)
                         }
                     }
                 )
@@ -193,7 +207,7 @@ private fun VpnEnginesTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(proto.displayName, style = MaterialTheme.typography.titleSmall)
-                    StatusBadge(text = "CONFIG + PROBE READY", color = VioletAura)
+                    StatusBadge(text = strings.protoConfigProbeReady, color = VioletAura)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -220,7 +234,7 @@ private fun VpnEnginesTab(
                     ) {
                         Icon(
                             if (vpn.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Favorite VPN config",
+                            contentDescription = strings.locFilterFavorites,
                             tint = if (vpn.favorite) AmberWarn else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -228,7 +242,7 @@ private fun VpnEnginesTab(
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusBadge(
-                        text = status.label,
+                        text = status.localized(strings),
                         color = if (status == VerificationStatus.PORT_REACHABLE) EmeraldSafe else AmberWarn
                     )
                     if (vpn.latencyMs != null) {
@@ -246,19 +260,19 @@ private fun VpnEnginesTab(
                             editing = vpn
                             showDialog = true
                         }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit VPN config")
+                            Icon(Icons.Rounded.Edit, contentDescription = strings.edit)
                         }
                         IconButton(onClick = { onDelete(vpn.id) }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete VPN config", tint = CrimsonAlert)
+                            Icon(Icons.Rounded.Delete, contentDescription = strings.delete, tint = CrimsonAlert)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { onTest(vpn) }, enabled = !isTesting) {
                             if (isTesting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                            else Text("Probe Port")
+                            else Text(strings.protoProbePort)
                         }
                         Button(onClick = { onTryConnect(vpn) }) {
-                            Text("Verify Engine")
+                            Text(strings.protoVerifyEngine)
                         }
                     }
                 }
@@ -280,28 +294,55 @@ private fun VpnEnginesTab(
 
 @Composable
 private fun ProxyTypesTab(onNavigateToManualProxies: () -> Unit) {
-    val specs = listOf(
-        Triple(
-            "SOCKS5 (RFC 1928)",
-            "TCP + Optional UDP • User/Pass or No Auth",
-            "Integrated in GoatXr. Performs real greeting, authentication negotiation, and CONNECT verification before routing via VpnService."
-        ),
-        Triple(
-            "HTTPS Proxy (TLS CONNECT)",
-            "TCP Only • TLS Certificate Verified",
-            "Integrated in GoatXr. Wraps proxy control and tunnel negotiation inside verified TLS with optional Basic Proxy-Authorization."
-        ),
-        Triple(
-            "HTTP Proxy (CONNECT)",
-            "TCP Only • Unencrypted Proxy Hop",
-            "Integrated in GoatXr. Useful for local/development relays or TLS-to-origin traffic where proxy hop encryption is not required."
-        ),
-        Triple(
-            "SOCKS4 (RFC / Legacy SOCKS)",
-            "TCP Only • No UDP • User ID Auth",
-            "Integrated in GoatXr for TCP-only compatibility. UDP traffic cannot traverse SOCKS4 and is explicitly marked unsupported."
+    val strings = LocalGoatStrings.current
+    val isTr = strings.languageCode == "tr"
+    val specs = if (isTr) {
+        listOf(
+            Triple(
+                "SOCKS5 (RFC 1928)",
+                "TCP + İsteğe Bağlı UDP • Kullanıcı/Parola veya Kimliksiz",
+                "GoatXr içinde entegredir. VpnService üzerinden yönlendirmeden önce gerçek el sıkışma, kimlik doğrulama ve CONNECT doğrulaması yapar."
+            ),
+            Triple(
+                "HTTPS Proxy (TLS CONNECT)",
+                "Yalnızca TCP • TLS Sertifika Doğrulamalı",
+                "GoatXr içinde entegredir. Proxy kontrolünü ve tünel bağlantısını doğrulanmış TLS içinde sarmalar; Basic Proxy-Authorization destekler."
+            ),
+            Triple(
+                "HTTP Proxy (CONNECT)",
+                "Yalnızca TCP • Şifresiz Proxy Atlama",
+                "GoatXr içinde entegredir. Yerel/geliştirme aktarımları veya TLS uçtan uca trafiği için uygundur."
+            ),
+            Triple(
+                "SOCKS4 (RFC / Eski SOCKS)",
+                "Yalnızca TCP • UDP Yok • Kullanıcı Kimliği",
+                "Yalnızca TCP uyumluluğu için entegredir. UDP trafiği SOCKS4 üzerinden iletilemez."
+            )
         )
-    )
+    } else {
+        listOf(
+            Triple(
+                "SOCKS5 (RFC 1928)",
+                "TCP + Optional UDP • User/Pass or No Auth",
+                "Integrated in GoatXr. Performs real greeting, authentication negotiation, and CONNECT verification before routing via VpnService."
+            ),
+            Triple(
+                "HTTPS Proxy (TLS CONNECT)",
+                "TCP Only • TLS Certificate Verified",
+                "Integrated in GoatXr. Wraps proxy control and tunnel negotiation inside verified TLS with optional Basic Proxy-Authorization."
+            ),
+            Triple(
+                "HTTP Proxy (CONNECT)",
+                "TCP Only • Unencrypted Proxy Hop",
+                "Integrated in GoatXr. Useful for local/development relays or TLS-to-origin traffic where proxy hop encryption is not required."
+            ),
+            Triple(
+                "SOCKS4 (RFC / Legacy SOCKS)",
+                "TCP Only • No UDP • User ID Auth",
+                "Integrated in GoatXr for TCP-only compatibility. UDP traffic cannot traverse SOCKS4 and is explicitly marked unsupported."
+            )
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -312,11 +353,11 @@ private fun ProxyTypesTab(onNavigateToManualProxies: () -> Unit) {
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
-                    title = "Integrated Proxy Protocols",
-                    subtitle = "All 4 proxy types have dedicated parsers, Keystore encryption, and live handshake probes",
+                    title = strings.protoIntegratedTitle,
+                    subtitle = strings.protoIntegratedSubtitle,
                     trailing = {
                         Button(onClick = onNavigateToManualProxies) {
-                            Text("Open Profiles")
+                            Text(strings.protoOpenProfiles)
                         }
                     }
                 )
@@ -340,6 +381,7 @@ private fun ProxyTypesTab(onNavigateToManualProxies: () -> Unit) {
 
 @Composable
 private fun TransportComparisonTab() {
+    val strings = LocalGoatStrings.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -351,11 +393,11 @@ private fun TransportComparisonTab() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.SwapVert, contentDescription = null, tint = CyanElectric)
                     Spacer(Modifier.width(8.dp))
-                    Text("TCP Transport", style = MaterialTheme.typography.titleMedium)
+                    Text(strings.protoTcpTitle, style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Reliable, ordered stream delivery. Used by HTTP/HTTPS proxies, SOCKS4, SOCKS5 CONNECT, Telegram MTProto, and OpenVPN TCP fallback. Works reliably across restrictive firewalls on ports 443 and 80.",
+                    text = strings.protoTcpDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -366,11 +408,11 @@ private fun TransportComparisonTab() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = TurquoiseVivid)
                     Spacer(Modifier.width(8.dp))
-                    Text("UDP Transport", style = MaterialTheme.typography.titleMedium)
+                    Text(strings.protoUdpTitle, style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Low-overhead datagram transport avoiding TCP-over-TCP meltdown. Preferred for WireGuard, OpenVPN UDP, QUIC/DNS queries, and SOCKS5 UDP Associate relays. Unavailable on SOCKS4 and HTTP/HTTPS CONNECT proxies.",
+                    text = strings.protoUdpDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -381,6 +423,7 @@ private fun TransportComparisonTab() {
 
 @Composable
 private fun LegacyProtocolsTab() {
+    val strings = LocalGoatStrings.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -400,19 +443,19 @@ private fun LegacyProtocolsTab() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Warning, contentDescription = null, tint = CrimsonAlert)
                         Spacer(Modifier.width(8.dp))
-                        Text("PPTP (Point-to-Point Tunneling)", style = MaterialTheme.typography.titleMedium)
+                        Text(strings.protoPptpTitle, style = MaterialTheme.typography.titleMedium)
                     }
-                    StatusBadge(text = "LEGACY / UNSAFE", color = CrimsonAlert)
+                    StatusBadge(text = strings.protoLegacyBadge, color = CrimsonAlert)
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Disabled in GoatXr. PPTP relies on MS-CHAPv2 and MPPE RC4, which are cryptographically broken and vulnerable to offline key recovery in minutes. Android 12+ has also removed native PPTP support.",
+                    text = strings.protoPptpDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Recommendation: Migrate legacy endpoints to WireGuard, OpenVPN, V2Ray, or an authenticated SOCKS5/HTTPS relay.",
+                    text = strings.protoPptpRec,
                     style = MaterialTheme.typography.labelMedium,
                     color = EmeraldSafe
                 )

@@ -92,6 +92,30 @@ object DevicePackageHelper {
         return runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
     }
 
+    fun filterInstalledPackages(
+        context: Context,
+        candidatePackages: Collection<String>,
+        excludeSelf: Boolean = true
+    ): List<String> {
+        val pm = context.packageManager
+        val selfPkg = context.packageName
+        return candidatePackages
+            .map { it.trim() }
+            .filter { pkg -> pkg.isNotBlank() && (!excludeSelf || pkg != selfPkg) }
+            .distinct()
+            .filter { pkg ->
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(pkg, 0)
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+    }
+
     fun switchLauncherIcon(context: Context, selected: LauncherIconOption) {
         val pm = context.packageManager
         LauncherIconOption.entries.forEach { option ->

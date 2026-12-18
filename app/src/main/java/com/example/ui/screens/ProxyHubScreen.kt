@@ -20,16 +20,17 @@ import com.example.data.local.MTProtoProfileEntity
 import com.example.data.local.ProxyProfileEntity
 import com.example.data.local.WebshareAccountEntity
 import com.example.data.model.ImportPreviewResult
+import com.example.i18n.LocalGoatStrings
 import com.example.ui.viewmodel.CommunityUiState
 import com.google.firebase.auth.FirebaseUser
 
-enum class ProxyHubTab(val title: String) {
-    FREE_PROXY("Free Proxy"),
-    MANUAL("Manual Profiles"),
-    MTPROTO("Telegram MTProto"),
-    WEBSHARE("Webshare"),
-    IMPORT_EXPORT("Import & Export"),
-    COMMUNITY("GoatXr Community")
+enum class ProxyHubTab {
+    FREE_PROXY,
+    MANUAL,
+    MTPROTO,
+    WEBSHARE,
+    IMPORT_EXPORT,
+    COMMUNITY
 }
 
 @Composable
@@ -45,9 +46,12 @@ fun ProxyHubScreen(
     communityFavoriteIds: Set<String>,
     currentUser: FirebaseUser?,
     testingIds: Set<String>,
+    pingingIds: Set<String>,
     isBusy: Boolean,
     onConnectProxy: (ProxyProfileEntity) -> Unit,
     onTestProxy: (ProxyProfileEntity) -> Unit,
+    onStartAutoPing: (List<ProxyProfileEntity>) -> Unit,
+    onCancelAutoPing: () -> Unit,
     onToggleFavoriteProxy: (ProxyProfileEntity) -> Unit,
     onDuplicateProxy: (ProxyProfileEntity) -> Unit,
     onDeleteProxy: (String) -> Unit,
@@ -65,8 +69,8 @@ fun ProxyHubScreen(
         supportsUdp: Boolean,
         notes: String
     ) -> Unit,
+    onRefreshAllProviders: () -> Unit,
     onRefreshApiSource: (ApiSourceEntity) -> Unit,
-    onSaveApiSource: (ApiSourceEntity) -> Unit,
     onSaveMTProto: (String?, String, String, Int, String, String, String, String, String) -> Unit,
     onDeleteMTProto: (String) -> Unit,
     onToggleMTProtoFavorite: (MTProtoProfileEntity) -> Unit,
@@ -90,8 +94,18 @@ fun ProxyHubScreen(
     onToggleCommunityFavorite: (String, Boolean) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
+    val strings = LocalGoatStrings.current
     var selectedTabIndex by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.ordinal) }
     val tabs = ProxyHubTab.entries
+
+    fun tabTitle(tab: ProxyHubTab): String = when (tab) {
+        ProxyHubTab.FREE_PROXY -> strings.proxyTabFree
+        ProxyHubTab.MANUAL -> strings.proxyTabManual
+        ProxyHubTab.MTPROTO -> strings.proxyTabMtproto
+        ProxyHubTab.WEBSHARE -> strings.proxyTabWebshare
+        ProxyHubTab.IMPORT_EXPORT -> strings.proxyTabImportExport
+        ProxyHubTab.COMMUNITY -> strings.proxyTabCommunity
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScrollableTabRow(
@@ -103,7 +117,7 @@ fun ProxyHubScreen(
                 Tab(
                     selected = selectedTabIndex == index,
                     onClick = { selectedTabIndex = index },
-                    text = { Text(tab.title, modifier = Modifier.padding(horizontal = 4.dp)) }
+                    text = { Text(tabTitle(tab), modifier = Modifier.padding(horizontal = 4.dp)) }
                 )
             }
         }
@@ -113,9 +127,12 @@ fun ProxyHubScreen(
                 proxies = proxies.filter { it.sourceType == "FREE_PROXY_API" },
                 apiSources = apiSources,
                 testingIds = testingIds,
+                pingingIds = pingingIds,
                 isBusy = isBusy,
+                onRefreshAllProviders = onRefreshAllProviders,
                 onRefreshSource = onRefreshApiSource,
-                onSaveSource = onSaveApiSource,
+                onStartAutoPing = onStartAutoPing,
+                onCancelAutoPing = onCancelAutoPing,
                 onTestProxy = onTestProxy,
                 onConnectProxy = onConnectProxy,
                 onToggleFavorite = onToggleFavoriteProxy
@@ -123,6 +140,7 @@ fun ProxyHubScreen(
             ProxyHubTab.MANUAL -> ManualProfilesTab(
                 proxies = proxies.filter { it.sourceType == "USER_OWNED" || it.sourceType == "IMPORTED" || it.sourceType == "COMMUNITY" },
                 testingIds = testingIds,
+                pingingIds = pingingIds,
                 onSave = onSaveManualProxy,
                 onDuplicate = onDuplicateProxy,
                 onDelete = onDeleteProxy,
@@ -145,6 +163,7 @@ fun ProxyHubScreen(
                 accounts = webshareAccounts,
                 proxies = proxies.filter { it.sourceType == "WEBSHARE" },
                 testingIds = testingIds,
+                pingingIds = pingingIds,
                 isBusy = isBusy,
                 onSaveAccount = onSaveWebshare,
                 onSyncAccount = onSyncWebshare,

@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">GoatXr</string>
+    <string name="vpn_notification_channel_name">GoatXr VPN Tunnel</string>
+    <string name="vpn_notification_channel_desc">Displays active VPN tunnel status and live connection controls</string>
+    <string name="community_warning_title">COMMUNITY SERVER — USE AT YOUR OWN RISK</string>
+    <string name="community_warning_body">This server was shared by a third-party user. Reliability, privacy policy, connection security, and availability are not guaranteed by GoatXr. Verify the server source before connecting. Responsibility for sharing and usage rests with the user.</string>
+    <string name="brand_philosophy">Your Network. Your Rules. No Ads. No Forced Subscriptions. Your Freedom.</string>
+</resources>

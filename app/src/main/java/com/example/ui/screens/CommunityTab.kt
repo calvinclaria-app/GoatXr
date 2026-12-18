@@ -46,6 +46,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.CommunityProfileDoc
+import com.example.data.model.VerificationStatus
+import com.example.i18n.GoatStrings
+import com.example.i18n.LocalGoatStrings
+import com.example.i18n.localized
 import com.example.ui.components.CircularFlagBadge
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.SectionHeader
@@ -75,6 +79,7 @@ fun GoatXrCommunityTab(
     onReportServer: (String, String, String, Long) -> Unit,
     onToggleFavorite: (String, Boolean) -> Unit
 ) {
+    val strings = LocalGoatStrings.current
     var search by remember { mutableStateOf("") }
     var protoFilter by remember { mutableStateOf("ALL") }
     var showRiskWarningDialog by remember { mutableStateOf(false) }
@@ -93,14 +98,14 @@ fun GoatXrCommunityTab(
         item {
             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                 SectionHeader(
-                    title = "GoatXr Community Library",
-                    subtitle = "Voluntary user-shared server configs • Unverified until tested locally",
+                    title = strings.commTitle,
+                    subtitle = strings.commSubtitle,
                     trailing = {
                         if (currentUser != null) {
                             Button(onClick = { showRiskWarningDialog = true }) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Share")
+                                Text(strings.commShareBtn)
                             }
                         }
                     }
@@ -111,16 +116,16 @@ fun GoatXrCommunityTab(
         if (currentUser == null || communityState is CommunityUiState.GuestLocked) {
             item {
                 GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                    Text("Sign In with Google for Live Community Access", style = MaterialTheme.typography.titleMedium)
+                    Text(strings.commGuestTitle, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "You are currently in Guest Mode with full local proxy & VPN functionality. Sign in with Google to browse live community entries, rate servers, report abuse, or share configurations.",
+                        text = strings.commGuestBody,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(12.dp))
                     Button(onClick = onSignInGoogle, enabled = !isBusy) {
-                        Text("Sign in with Google")
+                        Text(strings.settingsSignInGoogle)
                     }
                 }
             }
@@ -131,7 +136,7 @@ fun GoatXrCommunityTab(
                         value = search,
                         onValueChange = { search = it },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Search community servers, country, or city…") },
+                        placeholder = { Text(strings.commSearchHint) },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         singleLine = true
                     )
@@ -141,7 +146,7 @@ fun GoatXrCommunityTab(
                             FilterChip(
                                 selected = protoFilter == cat,
                                 onClick = { protoFilter = cat },
-                                label = { Text(cat) }
+                                label = { Text(if (cat == "ALL") strings.proxyFilterAll else cat) }
                             )
                         }
                     }
@@ -155,7 +160,7 @@ fun GoatXrCommunityTab(
                 is CommunityUiState.Error -> {
                     item {
                         GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                            Text("Community Sync Error", style = MaterialTheme.typography.titleSmall, color = CrimsonAlert)
+                            Text(strings.commSyncError, style = MaterialTheme.typography.titleSmall, color = CrimsonAlert)
                             Text(communityState.message, style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -171,10 +176,10 @@ fun GoatXrCommunityTab(
                     if (filtered.isEmpty()) {
                         item {
                             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                                Text("No Community Servers Found", style = MaterialTheme.typography.titleMedium)
+                                Text(strings.commEmptyTitle, style = MaterialTheme.typography.titleMedium)
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "Be the first to share a verified public relay or adjust your protocol filter.",
+                                    text = strings.commEmptyBody,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -185,6 +190,9 @@ fun GoatXrCommunityTab(
                             val isFav = doc.id in favoriteIds
                             val isTesting = doc.id in testingIds
                             val avgRating = if (doc.ratingCount > 0) doc.ratingSum.toFloat() / doc.ratingCount else 0f
+                            val verStatus = enumValues<VerificationStatus>()
+                                .firstOrNull { it.name == doc.lastTestStatus }
+                            val statusText = verStatus?.localized(strings) ?: doc.lastTestStatus
 
                             GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -201,7 +209,7 @@ fun GoatXrCommunityTab(
                                     IconButton(onClick = { onToggleFavorite(doc.id, isFav) }) {
                                         Icon(
                                             if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                            contentDescription = "Favorite community server",
+                                            contentDescription = strings.locFilterFavorites,
                                             tint = if (isFav) AmberWarn else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -213,14 +221,14 @@ fun GoatXrCommunityTab(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     StatusBadge(text = doc.protocol, color = CyanElectric)
-                                    StatusBadge(text = doc.lastTestStatus, color = VioletAura)
+                                    StatusBadge(text = statusText, color = VioletAura)
                                     if (doc.ratingCount > 0) {
                                         StatusBadge(text = "★ ${"%.1f".format(avgRating)} (${doc.ratingCount})", color = AmberWarn)
                                     }
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    text = "Source: ${doc.sourceInfo} • Secrets excluded by default",
+                                    text = String.format(strings.commSourceFooterFormat, doc.sourceInfo),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -232,19 +240,19 @@ fun GoatXrCommunityTab(
                                 ) {
                                     Row {
                                         IconButton(onClick = { rateTarget = doc }) {
-                                            Icon(Icons.Rounded.Star, contentDescription = "Rate server", tint = AmberWarn)
+                                            Icon(Icons.Rounded.Star, contentDescription = strings.commRateTitlePrefix, tint = AmberWarn)
                                         }
                                         IconButton(onClick = { reportTarget = doc }) {
-                                            Icon(Icons.Rounded.Flag, contentDescription = "Report server", tint = CrimsonAlert)
+                                            Icon(Icons.Rounded.Flag, contentDescription = strings.commReportTitlePrefix, tint = CrimsonAlert)
                                         }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedButton(onClick = { onTestServer(doc) }, enabled = !isTesting) {
                                             if (isTesting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                                            else Text("Test")
+                                            else Text(strings.test)
                                         }
                                         Button(onClick = { onImportToLocal(doc) }) {
-                                            Text("Import Local")
+                                            Text(strings.commImportLocal)
                                         }
                                     }
                                 }
@@ -271,7 +279,7 @@ fun GoatXrCommunityTab(
                     )
                     AnimatedVisibility(visible = showDetails) {
                         Text(
-                            text = "• Passwords, private keys, API tokens, and MTProto secrets are automatically stripped from public listings.\n• Your personal IP address, email, and device details are never exposed.\n• Published entries remain marked Unverified until tested.",
+                            text = strings.commPublicPreviewNote,
                             style = MaterialTheme.typography.bodySmall,
                             color = TurquoiseVivid
                         )
@@ -283,16 +291,16 @@ fun GoatXrCommunityTab(
                     showRiskWarningDialog = false
                     showShareFormDialog = true
                 }) {
-                    Text("Accept & Continue")
+                    Text(strings.commAcceptContinue)
                 }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = { showDetails = !showDetails }) {
-                        Text(if (showDetails) "Hide Details" else "View Details")
+                        Text(if (showDetails) strings.commHideDetails else strings.commViewDetails)
                     }
                     TextButton(onClick = { showRiskWarningDialog = false }) {
-                        Text("Cancel")
+                        Text(strings.cancel)
                     }
                 }
             }
@@ -301,6 +309,7 @@ fun GoatXrCommunityTab(
 
     if (showShareFormDialog) {
         ShareCommunityDialog(
+            strings = strings,
             onDismiss = { showShareFormDialog = false },
             onSubmit = { name, proto, host, port, cc, cn, city, desc, src, prov ->
                 onSubmitServer(name, proto, host, port, cc, cn, city, desc, src, prov)
@@ -310,20 +319,25 @@ fun GoatXrCommunityTab(
     }
 
     reportTarget?.let { target ->
-        var reason by remember { mutableStateOf("Offline / Unreachable") }
+        val reasons = listOf(
+            strings.commReportReasonOffline,
+            strings.commReportReasonMalicious,
+            strings.commReportReasonSpam
+        )
+        var reason by remember { mutableStateOf(reasons.first()) }
         var details by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { reportTarget = null },
-            title = { Text("Report ${target.name}") },
+            title = { Text("${strings.commReportTitlePrefix} ${target.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Offline / Unreachable", "Suspicious / Malicious", "Spam / Duplicate").forEach { r ->
+                    reasons.forEach { r ->
                         FilterChip(selected = reason == r, onClick = { reason = r }, label = { Text(r) })
                     }
                     OutlinedTextField(
                         value = details,
                         onValueChange = { details = it },
-                        label = { Text("Details (optional)") },
+                        label = { Text(strings.marketListingDetailsField) },
                         maxLines = 3
                     )
                 }
@@ -332,9 +346,9 @@ fun GoatXrCommunityTab(
                 Button(onClick = {
                     onReportServer(target.id, reason, details, target.reportCount)
                     reportTarget = null
-                }) { Text("Submit Report") }
+                }) { Text(strings.commSubmitReport) }
             },
-            dismissButton = { TextButton(onClick = { reportTarget = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { reportTarget = null }) { Text(strings.cancel) } }
         )
     }
 
@@ -342,7 +356,7 @@ fun GoatXrCommunityTab(
         var stars by remember { mutableIntStateOf(5) }
         AlertDialog(
             onDismissRequest = { rateTarget = null },
-            title = { Text("Rate ${target.name}") },
+            title = { Text("${strings.commRateTitlePrefix} ${target.name}") },
             text = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     (1..5).forEach { s ->
@@ -358,15 +372,16 @@ fun GoatXrCommunityTab(
                 Button(onClick = {
                     onRateServer(target.id, stars)
                     rateTarget = null
-                }) { Text("Submit Rating") }
+                }) { Text(strings.commSubmitRating) }
             },
-            dismissButton = { TextButton(onClick = { rateTarget = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { rateTarget = null }) { Text(strings.cancel) } }
         )
     }
 }
 
 @Composable
 private fun ShareCommunityDialog(
+    strings: GoatStrings,
     onDismiss: () -> Unit,
     onSubmit: (String, String, String, Int, String, String, String, String, String, String?) -> Unit
 ) {
@@ -375,16 +390,16 @@ private fun ShareCommunityDialog(
     var name by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
     var portText by remember { mutableStateOf("1080") }
-    var countryCode by remember { mutableStateOf("DE") }
-    var countryName by remember { mutableStateOf("Germany") }
-    var city by remember { mutableStateOf("Frankfurt") }
+    var countryCode by remember { mutableStateOf("TR") }
+    var countryName by remember { mutableStateOf("Türkiye") }
+    var city by remember { mutableStateOf("Istanbul") }
     var description by remember { mutableStateOf("") }
     var sourceInfo by remember { mutableStateOf("Community self-hosted") }
     var providerInfo by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Publish Public Metadata") },
+        title = { Text(strings.commPublishTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -392,21 +407,21 @@ private fun ShareCommunityDialog(
                         FilterChip(selected = protocol == p, onClick = { protocol = p }, label = { Text(p) })
                     }
                 }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Server Name") }, singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(strings.manualProfileName) }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Host / IP") }, modifier = Modifier.weight(2f), singleLine = true)
-                    OutlinedTextField(value = portText, onValueChange = { portText = it.filter { c -> c.isDigit() } }, label = { Text("Port") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text(strings.manualHostIp) }, modifier = Modifier.weight(2f), singleLine = true)
+                    OutlinedTextField(value = portText, onValueChange = { portText = it.filter { c -> c.isDigit() } }, label = { Text(strings.manualPort) }, modifier = Modifier.weight(1f), singleLine = true)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(value = countryCode, onValueChange = { countryCode = it.take(2) }, label = { Text("ISO") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = countryName, onValueChange = { countryName = it }, label = { Text("Country") }, modifier = Modifier.weight(2f), singleLine = true)
+                    OutlinedTextField(value = countryName, onValueChange = { countryName = it }, label = { Text(strings.marketListingCountryField) }, modifier = Modifier.weight(2f), singleLine = true)
                 }
-                OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true)
-                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Short Description") }, maxLines = 2)
-                OutlinedTextField(value = sourceInfo, onValueChange = { sourceInfo = it }, label = { Text("Source Info") }, singleLine = true)
-                OutlinedTextField(value = providerInfo, onValueChange = { providerInfo = it }, label = { Text("Provider (optional)") }, singleLine = true)
+                OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text(strings.marketListingCityField) }, singleLine = true)
+                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text(strings.marketListingDescField) }, maxLines = 2)
+                OutlinedTextField(value = sourceInfo, onValueChange = { sourceInfo = it }, label = { Text(strings.commSourceInfoLabel) }, singleLine = true)
+                OutlinedTextField(value = providerInfo, onValueChange = { providerInfo = it }, label = { Text(strings.commProviderOptLabel) }, singleLine = true)
                 Text(
-                    text = "Public preview: $name ($protocol) at $host:$portText in $city, $countryName. Passwords, private keys & secrets are excluded.",
+                    text = strings.commPublicPreviewNote,
                     style = MaterialTheme.typography.labelSmall,
                     color = EmeraldSafe
                 )
@@ -421,8 +436,8 @@ private fun ShareCommunityDialog(
                         description, sourceInfo, providerInfo.takeIf { it.isNotBlank() }
                     )
                 }
-            }) { Text("Publish Publicly") }
+            }) { Text(strings.commPublishBtn) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
     )
 }

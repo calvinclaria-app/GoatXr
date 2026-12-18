@@ -25,8 +25,26 @@ import kotlinx.coroutines.flow.map
 
 private val Context.goatDataStore: DataStore<Preferences> by preferencesDataStore(name = "goatxr_prefs")
 
+enum class IpRoutingPreference {
+    AUTO,
+    IPV4_ONLY,
+    IPV6_PREFERRED
+}
+
+object ConnectionLabDefaults {
+    val VALID_MTU_PRESETS = listOf(1280, 1360, 1400, 1420, 1500)
+    const val DEFAULT_CONNECT_TIMEOUT_MS = 6000
+    const val DEFAULT_READ_TIMEOUT_MS = 7000
+    const val DEFAULT_RETRY_COUNT = 2
+    const val DEFAULT_RETRY_DELAY_MS = 750
+    const val DEFAULT_MTU_PRESET = 1500
+
+    fun sanitizeMtu(value: Int): Int =
+        if (value in VALID_MTU_PRESETS) value else DEFAULT_MTU_PRESET
+}
+
 data class UserPreferencesSnapshot(
-    val language: AppLanguage = AppLanguage.detectFromDevice(),
+    val language: AppLanguage = AppLanguage.TR,
     val languageExplicitlySelected: Boolean = false,
     val themeConfig: ThemeConfiguration = ThemeConfiguration(),
     val launcherIcon: LauncherIconOption = LauncherIconOption.ORIGINAL,
@@ -40,7 +58,23 @@ data class UserPreferencesSnapshot(
     val activeProfileKind: String? = null, // PROXY or VPN
     val guestModeEntered: Boolean = true,
     val autoMonitorEnabled: Boolean = true,
-    val monitorIntervalSeconds: Int = 45
+    val monitorIntervalSeconds: Int = 45,
+    // V5.0 Connection Laboratory configurable transport & circumvention controls
+    val connectTimeoutMs: Int = ConnectionLabDefaults.DEFAULT_CONNECT_TIMEOUT_MS,
+    val readTimeoutMs: Int = ConnectionLabDefaults.DEFAULT_READ_TIMEOUT_MS,
+    val retryCount: Int = ConnectionLabDefaults.DEFAULT_RETRY_COUNT,
+    val retryDelayMs: Int = ConnectionLabDefaults.DEFAULT_RETRY_DELAY_MS,
+    val mtuPreset: Int = ConnectionLabDefaults.DEFAULT_MTU_PRESET,
+    val ipRoutingPreference: IpRoutingPreference = IpRoutingPreference.AUTO,
+    val autoReconnect: Boolean = true,
+    val dnsFallbackChainEnabled: Boolean = true,
+    // V8.1 Experimental Lab, Hall of Fame, and File Center preferences
+    val experimentalDisclosureAccepted: Boolean = false,
+    val experimentalModeEnabled: Boolean = false,
+    val experimentalAppRoutingMode: AppRoutingMode = AppRoutingMode.INCLUDE_SELECTED,
+    val hallOfFameNeutralLabels: Boolean = false,
+    val hallOfFameShareNickname: String = "",
+    val fileCenterCloudAttachmentEnabled: Boolean = false
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -66,13 +100,27 @@ class PreferencesRepository(private val context: Context) {
         val GUEST_ENTERED = booleanPreferencesKey("guest_entered")
         val AUTO_MONITOR_ENABLED = booleanPreferencesKey("auto_monitor_enabled")
         val MONITOR_INTERVAL_SEC = intPreferencesKey("monitor_interval_sec")
+        val CONNECT_TIMEOUT_MS = intPreferencesKey("connect_timeout_ms")
+        val READ_TIMEOUT_MS = intPreferencesKey("read_timeout_ms")
+        val RETRY_COUNT = intPreferencesKey("retry_count")
+        val RETRY_DELAY_MS = intPreferencesKey("retry_delay_ms")
+        val MTU_PRESET = intPreferencesKey("mtu_preset")
+        val IP_ROUTING_PREF = stringPreferencesKey("ip_routing_pref")
+        val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect")
+        val DNS_FALLBACK_CHAIN = booleanPreferencesKey("dns_fallback_chain")
+        val EXP_DISCLOSURE_ACCEPTED = booleanPreferencesKey("exp_disclosure_accepted")
+        val EXP_MODE_ENABLED = booleanPreferencesKey("exp_mode_enabled")
+        val EXP_APP_ROUTING_MODE = stringPreferencesKey("exp_app_routing_mode")
+        val HOF_NEUTRAL_LABELS = booleanPreferencesKey("hof_neutral_labels")
+        val HOF_SHARE_NICKNAME = stringPreferencesKey("hof_share_nickname")
+        val FILE_CENTER_CLOUD_ATTACH = booleanPreferencesKey("file_center_cloud_attach")
     }
 
     val preferencesFlow: Flow<UserPreferencesSnapshot> = context.goatDataStore.data.map { prefs ->
         val savedLang = AppLanguage.fromCode(prefs[Keys.LANGUAGE_CODE])
-        val effectiveLang = savedLang ?: AppLanguage.detectFromDevice()
+        val effectiveLang = savedLang ?: AppLanguage.TR
         val style = enumValues<GoatThemeStyle>()
-            .firstOrNull { it.name == prefs[Keys.THEME_STYLE] } ?: GoatThemeStyle.IOS
+            .firstOrNull { it.name == prefs[Keys.THEME_STYLE] } ?: GoatThemeStyle.MATERIAL_UI
         val themeMode = enumValues<ThemeMode>()
             .firstOrNull { it.name == prefs[Keys.THEME_MODE] }
             ?: if (prefs[Keys.DARK_MODE] == false) ThemeMode.LIGHT else ThemeMode.DARK
@@ -88,6 +136,10 @@ class PreferencesRepository(private val context: Context) {
             .firstOrNull { it.name == prefs[Keys.CITY_BG_MODE] } ?: CityBackgroundMode.CAPITAL_CITY
         val routingMode = enumValues<AppRoutingMode>()
             .firstOrNull { it.name == prefs[Keys.APP_ROUTING_MODE] } ?: AppRoutingMode.BYPASS_SELECTED
+        val ipRouting = enumValues<IpRoutingPreference>()
+            .firstOrNull { it.name == prefs[Keys.IP_ROUTING_PREF] } ?: IpRoutingPreference.AUTO
+        val expRouting = enumValues<AppRoutingMode>()
+            .firstOrNull { it.name == prefs[Keys.EXP_APP_ROUTING_MODE] } ?: AppRoutingMode.INCLUDE_SELECTED
 
         UserPreferencesSnapshot(
             language = effectiveLang,
@@ -113,7 +165,21 @@ class PreferencesRepository(private val context: Context) {
             activeProfileKind = prefs[Keys.ACTIVE_PROFILE_KIND],
             guestModeEntered = prefs[Keys.GUEST_ENTERED] ?: true,
             autoMonitorEnabled = prefs[Keys.AUTO_MONITOR_ENABLED] ?: true,
-            monitorIntervalSeconds = (prefs[Keys.MONITOR_INTERVAL_SEC] ?: 45).coerceIn(30, 60)
+            monitorIntervalSeconds = (prefs[Keys.MONITOR_INTERVAL_SEC] ?: 45).coerceIn(30, 60),
+            connectTimeoutMs = (prefs[Keys.CONNECT_TIMEOUT_MS] ?: ConnectionLabDefaults.DEFAULT_CONNECT_TIMEOUT_MS).coerceIn(2000, 20000),
+            readTimeoutMs = (prefs[Keys.READ_TIMEOUT_MS] ?: ConnectionLabDefaults.DEFAULT_READ_TIMEOUT_MS).coerceIn(2000, 25000),
+            retryCount = (prefs[Keys.RETRY_COUNT] ?: ConnectionLabDefaults.DEFAULT_RETRY_COUNT).coerceIn(0, 5),
+            retryDelayMs = (prefs[Keys.RETRY_DELAY_MS] ?: ConnectionLabDefaults.DEFAULT_RETRY_DELAY_MS).coerceIn(250, 5000),
+            mtuPreset = ConnectionLabDefaults.sanitizeMtu(prefs[Keys.MTU_PRESET] ?: ConnectionLabDefaults.DEFAULT_MTU_PRESET),
+            ipRoutingPreference = ipRouting,
+            autoReconnect = prefs[Keys.AUTO_RECONNECT] ?: true,
+            dnsFallbackChainEnabled = prefs[Keys.DNS_FALLBACK_CHAIN] ?: true,
+            experimentalDisclosureAccepted = prefs[Keys.EXP_DISCLOSURE_ACCEPTED] ?: false,
+            experimentalModeEnabled = prefs[Keys.EXP_MODE_ENABLED] ?: false,
+            experimentalAppRoutingMode = expRouting,
+            hallOfFameNeutralLabels = prefs[Keys.HOF_NEUTRAL_LABELS] ?: false,
+            hallOfFameShareNickname = prefs[Keys.HOF_SHARE_NICKNAME] ?: "",
+            fileCenterCloudAttachmentEnabled = prefs[Keys.FILE_CENTER_CLOUD_ATTACH] ?: false
         )
     }
 
@@ -124,7 +190,7 @@ class PreferencesRepository(private val context: Context) {
     suspend fun ensureInitialLanguagePersisted() {
         context.goatDataStore.edit { prefs ->
             if (prefs[Keys.LANGUAGE_CODE].isNullOrBlank()) {
-                prefs[Keys.LANGUAGE_CODE] = AppLanguage.detectFromDevice().code
+                prefs[Keys.LANGUAGE_CODE] = AppLanguage.TR.code
             }
         }
     }
@@ -183,5 +249,61 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setMonitorIntervalSeconds(seconds: Int) {
         context.goatDataStore.edit { it[Keys.MONITOR_INTERVAL_SEC] = seconds.coerceIn(30, 60) }
+    }
+
+    suspend fun setConnectTimeoutMs(timeoutMs: Int) {
+        context.goatDataStore.edit { it[Keys.CONNECT_TIMEOUT_MS] = timeoutMs.coerceIn(2000, 20000) }
+    }
+
+    suspend fun setReadTimeoutMs(timeoutMs: Int) {
+        context.goatDataStore.edit { it[Keys.READ_TIMEOUT_MS] = timeoutMs.coerceIn(2000, 25000) }
+    }
+
+    suspend fun setRetryCount(count: Int) {
+        context.goatDataStore.edit { it[Keys.RETRY_COUNT] = count.coerceIn(0, 5) }
+    }
+
+    suspend fun setRetryDelayMs(delayMs: Int) {
+        context.goatDataStore.edit { it[Keys.RETRY_DELAY_MS] = delayMs.coerceIn(250, 5000) }
+    }
+
+    suspend fun setMtuPreset(mtu: Int) {
+        context.goatDataStore.edit { it[Keys.MTU_PRESET] = ConnectionLabDefaults.sanitizeMtu(mtu) }
+    }
+
+    suspend fun setIpRoutingPreference(pref: IpRoutingPreference) {
+        context.goatDataStore.edit { it[Keys.IP_ROUTING_PREF] = pref.name }
+    }
+
+    suspend fun setAutoReconnect(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.AUTO_RECONNECT] = enabled }
+    }
+
+    suspend fun setDnsFallbackChainEnabled(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.DNS_FALLBACK_CHAIN] = enabled }
+    }
+
+    suspend fun setExperimentalDisclosureAccepted(accepted: Boolean) {
+        context.goatDataStore.edit { it[Keys.EXP_DISCLOSURE_ACCEPTED] = accepted }
+    }
+
+    suspend fun setExperimentalModeEnabled(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.EXP_MODE_ENABLED] = enabled }
+    }
+
+    suspend fun setExperimentalAppRoutingMode(mode: AppRoutingMode) {
+        context.goatDataStore.edit { it[Keys.EXP_APP_ROUTING_MODE] = mode.name }
+    }
+
+    suspend fun setHallOfFameNeutralLabels(neutral: Boolean) {
+        context.goatDataStore.edit { it[Keys.HOF_NEUTRAL_LABELS] = neutral }
+    }
+
+    suspend fun setHallOfFameShareNickname(nickname: String) {
+        context.goatDataStore.edit { it[Keys.HOF_SHARE_NICKNAME] = nickname.trim().take(32) }
+    }
+
+    suspend fun setFileCenterCloudAttachmentEnabled(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.FILE_CENTER_CLOUD_ATTACH] = enabled }
     }
 }

@@ -84,11 +84,11 @@ fun AdminModerationScreen(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusBadge(
-                        text = if (isPaymentBackendConfigured) "Payment Backend Ready" else "Payment Keys Unset",
+                        text = if (isPaymentBackendConfigured) strings.adminPaymentReady else strings.adminPaymentUnset,
                         color = if (isPaymentBackendConfigured) EmeraldSafe else AmberWarn
                     )
                     StatusBadge(
-                        text = "${AppLanguage.entries.size} Languages Active",
+                        text = String.format(strings.adminLanguagesActiveFormat, AppLanguage.entries.size),
                         color = CyanElectric
                     )
                 }
@@ -168,10 +168,10 @@ fun AdminModerationScreen(
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { onResolveReport(report.id, "RESOLVED") }) {
-                                Text("Resolve")
+                                Text(strings.adminResolveBtn)
                             }
                             OutlinedButton(onClick = { onModerateListing(report.listingId, "REMOVED", false) }) {
-                                Text("Remove Listing", color = CrimsonAlert)
+                                Text(strings.adminRemoveListingBtn, color = CrimsonAlert)
                             }
                         }
                     }
@@ -182,7 +182,7 @@ fun AdminModerationScreen(
         // All Marketplace Listings Moderation
         item {
             Column(modifier = Modifier.widthIn(max = 640.dp)) {
-                SectionHeader(title = "Marketplace Listings (${listings.size})")
+                SectionHeader(title = String.format(strings.adminAllListingsFormat, listings.size))
             }
         }
         items(listings, key = { it.id }) { listing ->
@@ -195,7 +195,7 @@ fun AdminModerationScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(listing.title, style = MaterialTheme.typography.titleSmall, color = tokens.cardContentColor)
                         Text(
-                            text = "${listing.sellerName} • ${listing.protocol} • Reports: ${listing.reportCount}",
+                            text = "${listing.sellerName} • ${listing.protocol} • ${String.format(strings.adminReportsCountFormat, listing.reportCount)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.cardSecondaryContentColor
                         )
@@ -212,13 +212,13 @@ fun AdminModerationScreen(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onModerateListing(listing.id, "APPROVED", true) }) {
-                        Text("Approve")
+                        Text(strings.adminApproveBtn)
                     }
                     Button(
                         onClick = { onModerateListing(listing.id, "REMOVED", false) },
                         colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert)
                     ) {
-                        Text("Remove")
+                        Text(strings.adminRemoveBtn)
                     }
                 }
             }

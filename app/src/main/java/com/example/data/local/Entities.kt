@@ -21,6 +21,9 @@ data class ProxyProfileEntity(
     val notes: String = "",
     val sourceType: String = "USER_OWNED", // USER_OWNED, FREE_PROXY_API, WEBSHARE, COMMUNITY, IMPORTED
     val sourceUrl: String = "",
+    val providerName: String = "",
+    val anonymity: String = "Unknown",
+    val pingState: String = "IDLE", // IDLE, PINGING, REACHABLE, TIMEOUT, FAILED
     val countryCode: String = "UN",
     val countryName: String = "Unknown",
     val city: String = "Unknown",

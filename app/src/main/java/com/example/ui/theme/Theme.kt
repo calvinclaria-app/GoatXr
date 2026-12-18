@@ -1,14 +1,11 @@
 package com.example.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,7 +13,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -50,7 +46,7 @@ enum class InterfaceDensity(val label: String, val paddingScale: Float) {
 
 @Immutable
 data class ThemeConfiguration(
-    val themeStyle: GoatThemeStyle = GoatThemeStyle.IOS,
+    val themeStyle: GoatThemeStyle = GoatThemeStyle.MATERIAL_UI,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val darkMode: Boolean = true,
     val accent: GoatAccent = GoatAccent.CYAN,
@@ -84,14 +80,14 @@ val LocalGoatTokens = staticCompositionLocalOf {
     GoatVisualTokens(
         config = ThemeConfiguration(),
         effectiveDark = true,
-        cardCorner = 20.dp,
+        cardCorner = 18.dp,
         pillCorner = 28.dp,
         borderWidth = 1.dp,
-        glassAlpha = 0.86f,
-        cardTint = NavySurface.copy(alpha = 0.90f),
+        glassAlpha = 0.96f,
+        cardTint = NavySurface.copy(alpha = 0.96f),
         cardContentColor = DarkPrimaryText,
         cardSecondaryContentColor = DarkSecondaryText,
-        cardBorder = CyanElectric.copy(alpha = 0.28f),
+        cardBorder = CyanElectric.copy(alpha = 0.24f),
         backdropTop = NavyAbyss,
         backdropBottom = NavyCanvas,
         accentGradient = Brush.linearGradient(listOf(CyanElectric, TurquoiseVivid, VioletAura)),
@@ -106,7 +102,6 @@ fun GoatXrTheme(
     config: ThemeConfiguration = ThemeConfiguration(),
     content: @Composable () -> Unit
 ) {
-    val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val dark = when (config.themeMode) {
         ThemeMode.SYSTEM -> systemDark
@@ -117,13 +112,7 @@ fun GoatXrTheme(
     val accent = config.accent
 
     val colorScheme: ColorScheme = when (config.themeStyle) {
-        GoatThemeStyle.MATERIAL_UI -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            } else {
-                buildGoatScheme(dark, accent, NavyCanvas, NavySurface, FrostedSnow)
-            }
-        }
+        GoatThemeStyle.MATERIAL_UI -> buildGoatScheme(dark, accent, NavyAbyss, NavySurface, FrostedSnow)
         GoatThemeStyle.IOS -> buildGoatScheme(dark, accent, NavyAbyss, NavySurface, FrostedSnow)
         GoatThemeStyle.GLASS_AERO -> buildGoatScheme(dark, accent, Color(0xFF040A16), Color(0xFF0D182F), Color(0xFFEAF2FA))
         GoatThemeStyle.METRO_UI -> buildGoatScheme(dark, accent, MetroBlack, MetroTileDark, MetroLightBg)

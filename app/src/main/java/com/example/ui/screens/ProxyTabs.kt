@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -8,11 +13,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
@@ -21,8 +30,11 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
@@ -36,149 +48,367 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.local.ApiSourceEntity
 import com.example.data.local.ProxyProfileEntity
 import com.example.data.local.WebshareAccountEntity
+import com.example.data.model.NetworkStatus
 import com.example.data.model.ProtocolType
+import com.example.data.model.ProxyPingState
 import com.example.data.model.VerificationStatus
+import com.example.i18n.GoatStrings
+import com.example.i18n.LocalGoatStrings
 import com.example.security.KeystoreCryptoManager
-import com.example.ui.components.CircularFlagBadge
+import com.example.ui.components.CountryFlag
+import com.example.ui.components.CountryFlagUtils
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.SectionHeader
-import com.example.ui.components.StatusBadge
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CyanElectric
 import com.example.ui.theme.EmeraldSafe
+import com.example.ui.theme.LocalGoatTokens
 import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.theme.TurquoiseVivid
 import com.example.ui.theme.VioletAura
+
+private enum class ProxyUsabilityFilter {
+    ALL,
+    TCP_REACHABLE,
+    PROTOCOL_VERIFIED
+}
+
+private enum class ProxySortOption {
+    LOWEST_PING,
+    VERIFIED_FIRST,
+    FAVORITES_FIRST
+}
 
 @Composable
 fun FreeProxyTab(
     proxies: List<ProxyProfileEntity>,
     apiSources: List<ApiSourceEntity>,
     testingIds: Set<String>,
+    pingingIds: Set<String>,
     isBusy: Boolean,
+    onRefreshAllProviders: () -> Unit,
     onRefreshSource: (ApiSourceEntity) -> Unit,
-    onSaveSource: (ApiSourceEntity) -> Unit,
+    onStartAutoPing: (List<ProxyProfileEntity>) -> Unit,
+    onCancelAutoPing: () -> Unit,
     onTestProxy: (ProxyProfileEntity) -> Unit,
     onConnectProxy: (ProxyProfileEntity) -> Unit,
     onToggleFavorite: (ProxyProfileEntity) -> Unit
 ) {
-    val defaultApi = apiSources.firstOrNull { it.isBuiltInDefault } ?: apiSources.firstOrNull()
-    var editableUrl by remember(defaultApi?.url) {
-        mutableStateOf(defaultApi?.url ?: "https://chillyproxy.com/api/tools/free-proxies?protocol=all&country=ALL")
+    val strings = LocalGoatStrings.current
+    val tokens = LocalGoatTokens.current
+
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedProtocol by rememberSaveable { mutableStateOf("ALL") }
+    var selectedProvider by rememberSaveable { mutableStateOf("ALL") }
+    var usabilityFilter by rememberSaveable { mutableStateOf(ProxyUsabilityFilter.ALL) }
+    var sortOption by rememberSaveable { mutableStateOf(ProxySortOption.LOWEST_PING) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+
+    val providerNames = remember(proxies, apiSources) {
+        val fromProxies = proxies.mapNotNull { it.providerName.takeIf { name -> name.isNotBlank() } }
+        val fromSources = apiSources.map { it.name }
+        (listOf("ALL") + (fromSources + fromProxies).distinct())
+    }
+
+    val filteredProxies = remember(
+        proxies,
+        searchQuery,
+        selectedProtocol,
+        selectedProvider,
+        usabilityFilter,
+        sortOption
+    ) {
+        filterAndSortProxies(
+            proxies = proxies,
+            query = searchQuery,
+            protocol = selectedProtocol,
+            provider = selectedProvider,
+            usability = usabilityFilter,
+            sort = sortOption
+        )
+    }
+
+    // Automatically trigger controlled TCP ping measurements when proxy list loads or changes
+    val proxyIdsSignature = remember(proxies) {
+        proxies.take(40).joinToString(",") { it.id }
+    }
+    LaunchedEffect(proxyIdsSignature) {
+        if (proxies.isNotEmpty()) {
+            onStartAutoPing(proxies)
+        }
+    }
+
+    // Cancel active ping probes cleanly when leaving the screen
+    DisposableEffect(Unit) {
+        onDispose {
+            onCancelAutoPing()
+        }
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item {
             GoatGlassCard(
-                modifier = Modifier.widthIn(max = 640.dp),
-                highlightBorder = AmberWarn.copy(alpha = 0.5f)
+                modifier = Modifier.widthIn(max = 680.dp),
+                highlightBorder = AmberWarn.copy(alpha = 0.45f)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Warning, contentDescription = null, tint = AmberWarn)
+                    Icon(Icons.Rounded.Warning, contentDescription = null, tint = AmberWarn, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Untrusted Public Proxies Warning", style = MaterialTheme.typography.titleSmall, color = AmberWarn)
+                    Text(
+                        text = strings.proxyWarningTitle,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = AmberWarn
+                    )
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Public free proxies are operated by unknown third parties. Traffic may be logged or unencrypted, and API entries do not guarantee country, latency, or online status until tested.",
+                    text = strings.proxyWarningBody,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = tokens.cardSecondaryContentColor
                 )
             }
         }
 
         item {
-            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                SectionHeader(
-                    title = "Free Proxy API Source",
-                    subtitle = defaultApi?.lastStatusMessage ?: "Ready to fetch"
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = editableUrl,
-                    onValueChange = { editableUrl = it },
+            GoatGlassCard(modifier = Modifier.widthIn(max = 680.dp)) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("API Endpoint URL") },
-                    singleLine = true
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            if (defaultApi != null) {
-                                onSaveSource(defaultApi.copy(url = editableUrl.trim()))
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.proxySourcesTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = tokens.cardContentColor
+                        )
+                        Text(
+                            text = "${proxies.size} ${strings.webshareProxiesSuffix}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.cardSecondaryContentColor
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { showFilters = !showFilters },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("proxy_toggle_filters_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.FilterList,
+                                contentDescription = strings.proxyFilterSearchHint,
+                                tint = if (showFilters) CyanElectric else tokens.cardSecondaryContentColor
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                onCancelAutoPing()
+                                onRefreshAllProviders()
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("refresh_free_proxies_button")
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.proxyRefreshAll, maxLines = 1)
+                        }
+                    }
+                }
+
+                if (apiSources.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        apiSources.forEach { src ->
+                            val hasError = src.lastStatusMessage.startsWith("HTTP ") ||
+                                src.lastStatusMessage.startsWith("Hata") ||
+                                src.lastStatusMessage.startsWith("Zaman") ||
+                                src.lastStatusMessage.startsWith("Engellendi")
+                            val badgeColor = when {
+                                !src.enabled -> AmberWarn
+                                hasError -> CrimsonAlert
+                                src.lastEntryCount > 0 -> EmeraldSafe
+                                else -> CyanElectric
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(badgeColor)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = src.name,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = tokens.cardContentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = src.lastStatusMessage,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = if (hasError) CrimsonAlert else tokens.cardSecondaryContentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        onCancelAutoPing()
+                                        onRefreshSource(src)
+                                    },
+                                    enabled = !isBusy
+                                ) {
+                                    Text(strings.proxyRefreshSingle, style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
-                    ) {
-                        Text("Save URL")
                     }
-                    Button(
-                        onClick = {
-                            val src = (defaultApi ?: ApiSourceEntity(
-                                id = "builtin_chillyproxy",
-                                name = "ChillyProxy Free API",
-                                url = editableUrl.trim(),
-                                isBuiltInDefault = true
-                            )).copy(url = editableUrl.trim())
-                            onRefreshSource(src)
-                        },
-                        enabled = !isBusy,
-                        modifier = Modifier.testTag("refresh_free_proxies_button")
-                    ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("proxy_search_input"),
+                    placeholder = { Text(strings.proxyFilterSearchHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = strings.proxyFilterSearchHint) },
+                    singleLine = true
+                )
+
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(ProxySortOption.entries) { opt ->
+                        val label = when (opt) {
+                            ProxySortOption.LOWEST_PING -> strings.proxySortLowestPing
+                            ProxySortOption.VERIFIED_FIRST -> strings.proxySortVerifiedFirst
+                            ProxySortOption.FAVORITES_FIRST -> strings.proxySortFavoritesFirst
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text("Refresh")
+                        FilterChip(
+                            selected = sortOption == opt,
+                            onClick = { sortOption = opt },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                    items(ProxyUsabilityFilter.entries) { uf ->
+                        val label = when (uf) {
+                            ProxyUsabilityFilter.ALL -> strings.proxyFilterAll
+                            ProxyUsabilityFilter.TCP_REACHABLE -> strings.proxyFilterTcpReachable
+                            ProxyUsabilityFilter.PROTOCOL_VERIFIED -> strings.proxyFilterVerifiedUsable
+                        }
+                        FilterChip(
+                            selected = usabilityFilter == uf,
+                            onClick = { usabilityFilter = uf },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                if (showFilters) {
+                    Spacer(Modifier.height(4.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf("ALL", "SOCKS5", "HTTPS", "HTTP", "SOCKS4")) { proto ->
+                            FilterChip(
+                                selected = selectedProtocol == proto,
+                                onClick = { selectedProtocol = proto },
+                                label = {
+                                    Text(
+                                        if (proto == "ALL") strings.proxyFilterAll else proto,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    if (providerNames.size > 1) {
+                        Spacer(Modifier.height(4.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(providerNames) { pName ->
+                                FilterChip(
+                                    selected = selectedProvider == pName,
+                                    onClick = { selectedProvider = pName },
+                                    label = {
+                                        Text(
+                                            if (pName == "ALL") strings.proxyFilterAll else pName,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        if (proxies.isEmpty()) {
+        if (filteredProxies.isEmpty()) {
             item {
-                GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                    Text("No Cached Free Proxies", style = MaterialTheme.typography.titleMedium)
+                GoatGlassCard(modifier = Modifier.widthIn(max = 680.dp)) {
+                    Text(strings.proxyEmptyTitle, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Tap Refresh above to fetch entries from ChillyProxy or your custom API sources.",
+                        text = strings.proxyEmptyBody,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = tokens.cardSecondaryContentColor
                     )
                 }
             }
         } else {
-            items(proxies, key = { it.id }) { proxy ->
-                ProxyEntryCard(
+            items(filteredProxies, key = { it.id }) { proxy ->
+                CompactProxyCard(
                     proxy = proxy,
+                    strings = strings,
                     isTesting = proxy.id in testingIds,
+                    isPinging = proxy.id in pingingIds,
                     onTest = { onTestProxy(proxy) },
                     onConnect = { onConnectProxy(proxy) },
                     onToggleFavorite = { onToggleFavorite(proxy) }
@@ -192,6 +422,7 @@ fun FreeProxyTab(
 fun ManualProfilesTab(
     proxies: List<ProxyProfileEntity>,
     testingIds: Set<String>,
+    pingingIds: Set<String>,
     onSave: (
         existingId: String?,
         name: String,
@@ -213,21 +444,23 @@ fun ManualProfilesTab(
     onConnect: (ProxyProfileEntity) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
+    val strings = LocalGoatStrings.current
+    val tokens = LocalGoatTokens.current
     var editingProfile by remember { mutableStateOf<ProxyProfileEntity?>(null) }
     var showEditorDialog by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item {
-            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 680.dp)) {
                 SectionHeader(
-                    title = "Manual Proxy Profiles",
-                    subtitle = "SOCKS5, HTTPS, SOCKS4, and HTTP profiles with Keystore-encrypted credentials",
+                    title = strings.manualTitle,
+                    subtitle = strings.manualSubtitle,
                     trailing = {
                         Button(
                             onClick = {
@@ -238,7 +471,7 @@ fun ManualProfilesTab(
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Create")
+                            Text(strings.manualCreate)
                         }
                     }
                 )
@@ -247,44 +480,58 @@ fun ManualProfilesTab(
 
         if (proxies.isEmpty()) {
             item {
-                GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                    Text("No Manual Profiles Yet", style = MaterialTheme.typography.titleMedium)
+                GoatGlassCard(modifier = Modifier.widthIn(max = 680.dp)) {
+                    Text(strings.manualEmptyTitle, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Create SOCKS5, HTTPS, SOCKS4, or HTTP profiles manually, or import from GitHub/TXT.",
+                        text = strings.manualEmptyBody,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = tokens.cardSecondaryContentColor
                     )
                 }
             }
         } else {
             items(proxies, key = { it.id }) { proxy ->
-                ProxyEntryCard(
+                CompactProxyCard(
                     proxy = proxy,
+                    strings = strings,
                     isTesting = proxy.id in testingIds,
+                    isPinging = proxy.id in pingingIds,
                     onTest = { onTest(proxy) },
                     onConnect = { onConnect(proxy) },
                     onToggleFavorite = { onFavorite(proxy) },
                     extraActions = {
-                        IconButton(onClick = {
-                            editingProfile = proxy
-                            showEditorDialog = true
-                        }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit profile")
+                        IconButton(
+                            onClick = {
+                                editingProfile = proxy
+                                showEditorDialog = true
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = strings.edit, modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = { onDuplicate(proxy) }) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate profile")
+                        IconButton(
+                            onClick = { onDuplicate(proxy) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = strings.manualCreate, modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = {
-                            val scheme = proxy.protocol.lowercase()
-                            val uri = "$scheme://${proxy.host}:${proxy.port}"
-                            clipboard.setText(AnnotatedString(uri))
-                            onShowMessage("Copied $uri (credentials excluded for safety)")
-                        }) {
-                            Icon(Icons.Rounded.Key, contentDescription = "Export URI")
+                        IconButton(
+                            onClick = {
+                                val scheme = proxy.protocol.lowercase()
+                                val uri = "$scheme://${proxy.host}:${proxy.port}"
+                                clipboard.setText(AnnotatedString(uri))
+                                onShowMessage(String.format(strings.manualCopiedUriFormat, uri))
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = "URI", modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = { onDelete(proxy.id) }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete profile", tint = CrimsonAlert)
+                        IconButton(
+                            onClick = { onDelete(proxy.id) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = strings.delete, tint = CrimsonAlert, modifier = Modifier.size(18.dp))
                         }
                     }
                 )
@@ -295,6 +542,7 @@ fun ManualProfilesTab(
     if (showEditorDialog) {
         ManualProxyEditorDialog(
             initial = editingProfile,
+            strings = strings,
             onDismiss = { showEditorDialog = false },
             onSave = { name, proto, host, port, user, pass, s4uid, dns, tls, udp, notes ->
                 onSave(editingProfile?.id, name, proto, host, port, user, pass, s4uid, dns, tls, udp, notes)
@@ -309,6 +557,7 @@ fun WebshareTab(
     accounts: List<WebshareAccountEntity>,
     proxies: List<ProxyProfileEntity>,
     testingIds: Set<String>,
+    pingingIds: Set<String>,
     isBusy: Boolean,
     onSaveAccount: (String?, String, String) -> Unit,
     onSyncAccount: (WebshareAccountEntity) -> Unit,
@@ -317,28 +566,29 @@ fun WebshareTab(
     onConnectProxy: (ProxyProfileEntity) -> Unit,
     onToggleFavorite: (ProxyProfileEntity) -> Unit
 ) {
+    val strings = LocalGoatStrings.current
     var profileName by remember { mutableStateOf("") }
     var apiToken by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item {
-            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 680.dp)) {
                 SectionHeader(
-                    title = "Webshare Provider Integration",
-                    subtitle = "Official API Token authentication stored via Android Keystore (separated from public proxies)"
+                    title = strings.webshareTitle,
+                    subtitle = strings.webshareSubtitle
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = profileName,
                     onValueChange = { profileName = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Profile Label (e.g. Webshare Pro)") },
+                    label = { Text(strings.webshareProfileLabel) },
                     singleLine = true
                 )
                 Spacer(Modifier.height(8.dp))
@@ -346,13 +596,13 @@ fun WebshareTab(
                     value = apiToken,
                     onValueChange = { apiToken = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Webshare API Token") },
+                    label = { Text(strings.webshareTokenLabel) },
                     visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showToken = !showToken }) {
                             Icon(
                                 if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "Toggle token visibility"
+                                contentDescription = strings.webshareTokenLabel
                             )
                         }
                     },
@@ -369,36 +619,38 @@ fun WebshareTab(
                     },
                     enabled = !isBusy && apiToken.isNotBlank()
                 ) {
-                    Text("Save Encrypted Token & Sync")
+                    Text(strings.webshareSaveAndSync)
                 }
             }
         }
 
         items(accounts, key = { it.id }) { acc ->
-            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 680.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(acc.profileName, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "${acc.proxyCount} proxies • ${acc.lastSyncStatus}",
+                            text = "${acc.proxyCount} ${strings.webshareProxiesSuffix} • ${acc.lastSyncStatus}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     IconButton(onClick = { onSyncAccount(acc) }, enabled = !isBusy) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Webshare")
+                        Icon(Icons.Rounded.Refresh, contentDescription = strings.refresh)
                     }
                     IconButton(onClick = { onDeleteAccount(acc.id) }) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Delete Webshare account", tint = CrimsonAlert)
+                        Icon(Icons.Rounded.Delete, contentDescription = strings.delete, tint = CrimsonAlert)
                     }
                 }
             }
         }
 
         items(proxies, key = { it.id }) { proxy ->
-            ProxyEntryCard(
+            CompactProxyCard(
                 proxy = proxy,
+                strings = strings,
                 isTesting = proxy.id in testingIds,
+                isPinging = proxy.id in pingingIds,
                 onTest = { onTestProxy(proxy) },
                 onConnect = { onConnectProxy(proxy) },
                 onToggleFavorite = { onToggleFavorite(proxy) }
@@ -407,81 +659,209 @@ fun WebshareTab(
     }
 }
 
+/**
+ * Compact mobile-optimized proxy card matching Locations density.
+ * Separates TCP ping latency/reachability from protocol-level verification status.
+ */
 @Composable
-private fun ProxyEntryCard(
+private fun CompactProxyCard(
     proxy: ProxyProfileEntity,
+    strings: GoatStrings,
     isTesting: Boolean,
+    isPinging: Boolean,
     onTest: () -> Unit,
     onConnect: () -> Unit,
     onToggleFavorite: () -> Unit,
     extraActions: (@Composable () -> Unit)? = null
 ) {
+    val tokens = LocalGoatTokens.current
+    val shape = RoundedCornerShape(14.dp)
+
     val verification = enumValues<VerificationStatus>()
         .firstOrNull { it.name == proxy.verificationStatus } ?: VerificationStatus.UNCHECKED
-    val statusColor = when (verification) {
+    val verificationLabel = when (verification) {
+        VerificationStatus.UNCHECKED -> strings.verifyUnchecked
+        VerificationStatus.PORT_REACHABLE -> strings.verifyPortReachable
+        VerificationStatus.HANDSHAKE_OK -> strings.verifyHandshakeOk
+        VerificationStatus.AUTH_OK -> strings.verifyAuthOk
+        VerificationStatus.TUNNEL_VERIFIED -> strings.verifyTunnelVerified
+        VerificationStatus.UNAVAILABLE -> strings.verifyUnavailable
+    }
+    val verificationColor = when (verification) {
         VerificationStatus.TUNNEL_VERIFIED, VerificationStatus.AUTH_OK -> EmeraldSafe
-        VerificationStatus.HANDSHAKE_OK, VerificationStatus.PORT_REACHABLE -> CyanElectric
+        VerificationStatus.HANDSHAKE_OK -> CyanElectric
+        VerificationStatus.PORT_REACHABLE -> VioletAura
         VerificationStatus.UNAVAILABLE -> CrimsonAlert
         VerificationStatus.UNCHECKED -> AmberWarn
     }
 
-    GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularFlagBadge(countryCode = proxy.countryCode, size = 36.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(proxy.name, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = "${proxy.host}:${proxy.port} • ${proxy.countryName}",
-                    style = MonoMetricStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier.minimumInteractiveComponentSize()
-            ) {
-                Icon(
-                    if (proxy.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = "Favorite",
-                    tint = if (proxy.favorite) AmberWarn else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+    val pingState = if (isPinging) ProxyPingState.PINGING else ProxyPingState.fromStored(proxy.pingState)
+    val pingDotColor = when (pingState) {
+        ProxyPingState.PINGING -> CyanElectric
+        ProxyPingState.REACHABLE -> when {
+            (proxy.latencyMs ?: 999) <= 150 -> EmeraldSafe
+            (proxy.latencyMs ?: 999) <= 400 -> TurquoiseVivid
+            else -> AmberWarn
         }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StatusBadge(text = proxy.protocol, color = CyanElectric)
-            StatusBadge(text = verification.label, color = statusColor)
-            if (proxy.latencyMs != null) {
-                StatusBadge(text = "${proxy.latencyMs} ms", color = TurquoiseVivid)
-            }
+        ProxyPingState.TIMEOUT, ProxyPingState.FAILED -> CrimsonAlert
+        ProxyPingState.IDLE -> MaterialTheme.colorScheme.outline
+    }
+    val pingLabel = when (pingState) {
+        ProxyPingState.PINGING -> strings.proxyPingPinging
+        ProxyPingState.REACHABLE -> proxy.latencyMs?.let { "$it ms" } ?: "—"
+        ProxyPingState.TIMEOUT -> strings.proxyPingTimeout
+        ProxyPingState.FAILED -> strings.proxyPingFailed
+        ProxyPingState.IDLE -> proxy.latencyMs?.let { "$it ms" } ?: strings.proxyPingIdle
+    }
+
+    val hasValidCountry = CountryFlagUtils.isValidIsoCode(proxy.countryCode)
+    val countryLabel = if (hasValidCountry && !proxy.countryName.equals("Unknown", ignoreCase = true)) {
+        proxy.countryName
+    } else if (hasValidCountry) {
+        proxy.countryCode.uppercase()
+    } else {
+        strings.valueUnknown
+    }
+    val sourceDisplay = proxy.providerName.ifBlank {
+        when (proxy.sourceType) {
+            "FREE_PROXY_API" -> "ProxyScrape"
+            "WEBSHARE" -> "Webshare"
+            "IMPORTED" -> strings.proxyTabImportExport
+            "COMMUNITY" -> strings.proxyTabCommunity
+            else -> strings.proxyTabManual
         }
-        if (proxy.notes.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = proxy.notes,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    }
+
+    Surface(
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onConnect)
+            .testTag("compact_proxy_card_${proxy.id}"),
+        shape = shape,
+        color = tokens.cardTint,
+        contentColor = tokens.cardContentColor,
+        border = BorderStroke(1.dp, tokens.cardBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp)
         ) {
-            Row {
-                extraActions?.invoke()
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onTest, enabled = !isTesting) {
-                    if (isTesting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                    else Text("Test")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CountryFlag(
+                    countryCode = proxy.countryCode,
+                    size = 30.dp,
+                    contentDescription = countryLabel
+                )
+                Spacer(Modifier.width(9.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "${proxy.host}:${proxy.port}",
+                            style = MonoMetricStyle.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        MiniBadge(
+                            text = if (proxy.protocol.equals("Unknown", true)) strings.valueUnknown else proxy.protocol,
+                            color = CyanElectric
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "$countryLabel • $sourceDisplay",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = tokens.cardSecondaryContentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Button(onClick = onConnect) {
-                    Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Connect")
+                Spacer(Modifier.width(6.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isPinging) {
+                            CircularProgressIndicator(modifier = Modifier.size(10.dp), strokeWidth = 1.6.dp)
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(pingDotColor)
+                            )
+                        }
+                        Text(
+                            text = pingLabel,
+                            style = MonoMetricStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (pingState == ProxyPingState.REACHABLE) TurquoiseVivid else pingDotColor,
+                            maxLines = 1
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = if (proxy.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "Favorite",
+                            tint = if (proxy.favorite) AmberWarn else tokens.cardSecondaryContentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    MiniBadge(text = verificationLabel, color = verificationColor)
+                    if (!proxy.anonymity.equals("Unknown", ignoreCase = true) && proxy.anonymity.isNotBlank()) {
+                        MiniBadge(text = proxy.anonymity, color = TurquoiseVivid)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    extraActions?.invoke()
+                    TextButton(
+                        onClick = onTest,
+                        enabled = !isTesting,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        if (isTesting) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text(strings.test, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                    Button(
+                        onClick = onConnect,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(strings.btnConnect, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
                 }
             }
         }
@@ -489,8 +869,95 @@ private fun ProxyEntryCard(
 }
 
 @Composable
+private fun MiniBadge(text: String, color: Color) {
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(color.copy(alpha = 0.14f))
+            .border(0.8.dp, color.copy(alpha = 0.42f), shape)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private fun filterAndSortProxies(
+    proxies: List<ProxyProfileEntity>,
+    query: String,
+    protocol: String,
+    provider: String,
+    usability: ProxyUsabilityFilter,
+    sort: ProxySortOption
+): List<ProxyProfileEntity> {
+    val q = query.trim().lowercase()
+    val filtered = proxies.filter { p ->
+        val matchesQuery = q.isEmpty() ||
+            p.host.lowercase().contains(q) ||
+            p.port.toString().contains(q) ||
+            p.countryCode.lowercase().contains(q) ||
+            p.countryName.lowercase().contains(q) ||
+            p.providerName.lowercase().contains(q) ||
+            p.protocol.lowercase().contains(q)
+        val matchesProto = protocol == "ALL" || p.protocol.equals(protocol, ignoreCase = true)
+        val matchesProvider = provider == "ALL" || p.providerName.equals(provider, ignoreCase = true)
+        val ver = enumValues<VerificationStatus>().firstOrNull { it.name == p.verificationStatus }
+            ?: VerificationStatus.UNCHECKED
+        val ping = ProxyPingState.fromStored(p.pingState)
+        val matchesUsability = when (usability) {
+            ProxyUsabilityFilter.ALL -> true
+            ProxyUsabilityFilter.TCP_REACHABLE ->
+                ping == ProxyPingState.REACHABLE || ver != VerificationStatus.UNCHECKED && ver != VerificationStatus.UNAVAILABLE
+            ProxyUsabilityFilter.PROTOCOL_VERIFIED ->
+                ver == VerificationStatus.HANDSHAKE_OK ||
+                    ver == VerificationStatus.AUTH_OK ||
+                    ver == VerificationStatus.TUNNEL_VERIFIED
+        }
+        matchesQuery && matchesProto && matchesProvider && matchesUsability
+    }
+
+    return when (sort) {
+        ProxySortOption.LOWEST_PING -> filtered.sortedWith(
+            compareBy<ProxyProfileEntity>(
+                { it.pingState != ProxyPingState.REACHABLE.name && it.latencyMs == null },
+                { it.latencyMs ?: Int.MAX_VALUE },
+                { !it.favorite }
+            )
+        )
+        ProxySortOption.VERIFIED_FIRST -> filtered.sortedWith(
+            compareBy<ProxyProfileEntity>(
+                { verificationPriority(it.verificationStatus) },
+                { it.latencyMs ?: Int.MAX_VALUE }
+            )
+        )
+        ProxySortOption.FAVORITES_FIRST -> filtered.sortedWith(
+            compareBy<ProxyProfileEntity>(
+                { !it.favorite },
+                { it.latencyMs ?: Int.MAX_VALUE }
+            )
+        )
+    }
+}
+
+private fun verificationPriority(raw: String): Int = when (raw) {
+    VerificationStatus.TUNNEL_VERIFIED.name -> 0
+    VerificationStatus.AUTH_OK.name -> 1
+    VerificationStatus.HANDSHAKE_OK.name -> 2
+    VerificationStatus.PORT_REACHABLE.name -> 3
+    VerificationStatus.UNCHECKED.name -> 4
+    else -> 5
+}
+
+@Composable
 private fun ManualProxyEditorDialog(
     initial: ProxyProfileEntity?,
+    strings: GoatStrings,
     onDismiss: () -> Unit,
     onSave: (
         name: String,
@@ -526,7 +993,12 @@ private fun ManualProxyEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Create Manual Proxy" else "Edit ${initial.name}") },
+        title = {
+            Text(
+                if (initial == null) strings.manualDialogCreateTitle
+                else "${strings.manualDialogEditPrefix} ${initial.name}"
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -541,21 +1013,21 @@ private fun ManualProxyEditorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Profile Name") },
+                    label = { Text(strings.manualProfileName) },
                     singleLine = true
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = host,
                         onValueChange = { host = it },
-                        label = { Text("Host / IP") },
+                        label = { Text(strings.manualHostIp) },
                         modifier = Modifier.weight(2f),
                         singleLine = true
                     )
                     OutlinedTextField(
                         value = portText,
                         onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Port") },
+                        label = { Text(strings.manualPort) },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -564,11 +1036,11 @@ private fun ManualProxyEditorDialog(
                     OutlinedTextField(
                         value = sock4UserId,
                         onValueChange = { sock4UserId = it },
-                        label = { Text("SOCKS4 User ID (optional)") },
+                        label = { Text(strings.manualSock4UserOpt) },
                         singleLine = true
                     )
                     Text(
-                        text = "Note: SOCKS4 does not support UDP tunneling.",
+                        text = strings.manualSock4NoUdpNote,
                         style = MaterialTheme.typography.labelSmall,
                         color = AmberWarn
                     )
@@ -576,19 +1048,19 @@ private fun ManualProxyEditorDialog(
                     OutlinedTextField(
                         value = username,
                         onValueChange = { username = it },
-                        label = { Text("Username (optional)") },
+                        label = { Text(strings.manualUsernameOpt) },
                         singleLine = true
                     )
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Password (optional)") },
+                        label = { Text(strings.manualPasswordOpt) },
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {
                                 Icon(
                                     if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = "Reveal password"
+                                    contentDescription = strings.manualPasswordOpt
                                 )
                             }
                         },
@@ -599,24 +1071,24 @@ private fun ManualProxyEditorDialog(
                     OutlinedTextField(
                         value = customDns,
                         onValueChange = { customDns = it },
-                        label = { Text("Optional DNS (e.g. 1.1.1.1)") },
+                        label = { Text(strings.manualCustomDnsOpt) },
                         singleLine = true
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = supportsUdp, onCheckedChange = { supportsUdp = it })
-                        Text("Server supports SOCKS5 UDP Associate", style = MaterialTheme.typography.bodySmall)
+                        Text(strings.manualSocks5UdpCheck, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (protocol == ProtocolType.HTTPS) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = tlsVerify, onCheckedChange = { tlsVerify = it })
-                        Text("Strict TLS Certificate Validation (Required)", style = MaterialTheme.typography.bodySmall)
+                        Text(strings.manualTlsVerifyCheck, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Notes") },
+                    label = { Text(strings.manualNotesLabel) },
                     maxLines = 2
                 )
             }
@@ -630,11 +1102,11 @@ private fun ManualProxyEditorDialog(
                     }
                 }
             ) {
-                Text("Save")
+                Text(strings.save)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
 }

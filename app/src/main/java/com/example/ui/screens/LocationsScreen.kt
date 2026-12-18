@@ -58,8 +58,11 @@ import com.example.data.local.ProxyProfileEntity
 import com.example.data.local.VpnProfileEntity
 import com.example.data.model.ServerLiveStatus
 import com.example.i18n.AppLanguage
+import com.example.i18n.LocalGoatStrings
 import com.example.i18n.LocaleFormatters
+import com.example.i18n.localized
 import com.example.ui.components.CircularFlagBadge
+import com.example.ui.components.CountryFlag
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
@@ -140,14 +143,15 @@ fun LocationsScreen(
         allEntries.count { it.liveStatus == ServerLiveStatus.OFFLINE }
     }
 
+    val strings = LocalGoatStrings.current
     val protocolFilters = listOf("ALL", "SOCKS5", "HTTPS", "HTTP", "SOCKS4", "V2RAY", "WIREGUARD", "OPENVPN", "SHADOWSOCKS")
     val sourceFilters = listOf(
-        "ALL" to "All Sources",
-        "FREE_PROXY_API" to "Free Proxy API",
-        "WEBSHARE" to "Webshare",
-        "USER_OWNED" to "User-Owned",
-        "IMPORTED" to "Imported",
-        "COMMUNITY" to "Community"
+        "ALL" to strings.locAllSources,
+        "FREE_PROXY_API" to com.example.data.model.ServerSourceType.FREE_PROXY_API.localized(strings),
+        "WEBSHARE" to com.example.data.model.ServerSourceType.WEBSHARE.localized(strings),
+        "USER_OWNED" to com.example.data.model.ServerSourceType.USER_OWNED.localized(strings),
+        "IMPORTED" to com.example.data.model.ServerSourceType.IMPORTED.localized(strings),
+        "COMMUNITY" to com.example.data.model.ServerSourceType.COMMUNITY.localized(strings)
     )
 
     LazyColumn(
@@ -159,8 +163,8 @@ fun LocationsScreen(
         item {
             Column(modifier = Modifier.widthIn(max = 680.dp)) {
                 SectionHeader(
-                    title = "Server Locations",
-                    subtitle = "${allEntries.size} endpoints • $onlineCount online • $offlineCount offline",
+                    title = strings.locTitle,
+                    subtitle = String.format(strings.locSubtitleFormat, allEntries.size, onlineCount, offlineCount),
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
@@ -171,7 +175,7 @@ fun LocationsScreen(
                             ) {
                                 Icon(
                                     Icons.Rounded.FilterList,
-                                    contentDescription = "Toggle filters",
+                                    contentDescription = strings.locResetFilters,
                                     tint = if (showAdvancedFilters) CyanElectric else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -183,7 +187,7 @@ fun LocationsScreen(
                             ) {
                                 Icon(
                                     Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh live tests",
+                                    contentDescription = strings.refresh,
                                     tint = CyanElectric
                                 )
                             }
@@ -210,16 +214,23 @@ fun LocationsScreen(
                                         .background(if (autoMonitorEnabled) EmeraldSafe else AmberWarn)
                                 )
                                 Text(
-                                    text = if (autoMonitorEnabled) "Live Monitor Active (${monitorIntervalSeconds}s)" else "Live Monitor Paused",
+                                    text = if (autoMonitorEnabled) {
+                                        String.format(strings.locLiveMonitorActive, monitorIntervalSeconds)
+                                    } else {
+                                        strings.locLiveMonitorPaused
+                                    },
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                                 )
                                 if (testingIds.isNotEmpty()) {
-                                    StatusBadge(text = "${testingIds.size} TESTING", color = Color(0xFFFACC15))
+                                    StatusBadge(
+                                        text = String.format(strings.locTestingBadge, testingIds.size),
+                                        color = Color(0xFFFACC15)
+                                    )
                                 }
                             }
                             val lastCheckText = lastMonitorRunAt?.let {
-                                "Last sweep: ${LocaleFormatters.formatDateTime(it, language)}"
-                            } ?: "Auto-checks real latency every $monitorIntervalSeconds sec"
+                                String.format(strings.locLastSweepPrefix, LocaleFormatters.formatDateTime(it, language))
+                            } ?: String.format(strings.locAutoCheckHint, monitorIntervalSeconds)
                             Text(
                                 text = lastCheckText,
                                 style = MaterialTheme.typography.labelSmall,
@@ -242,7 +253,7 @@ fun LocationsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Interval:",
+                            text = strings.locIntervalLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -265,8 +276,8 @@ fun LocationsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("locations_search_input"),
-                    placeholder = { Text("Search country, IP, city, or protocol…") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
+                    placeholder = { Text(strings.locSearchHint) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = strings.locSearchHint) },
                     singleLine = true
                 )
 
@@ -278,14 +289,14 @@ fun LocationsScreen(
                         FilterChip(
                             selected = availabilityFilter == filter,
                             onClick = { availabilityFilter = filter },
-                            label = { Text(filter.label, style = MaterialTheme.typography.labelSmall) }
+                            label = { Text(filter.localized(strings), style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                     items(ServerSortMode.entries) { mode ->
                         FilterChip(
                             selected = sortMode == mode,
                             onClick = { sortMode = mode },
-                            label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) }
+                            label = { Text(mode.localized(strings), style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                 }
@@ -297,7 +308,12 @@ fun LocationsScreen(
                             FilterChip(
                                 selected = selectedProtocol == proto,
                                 onClick = { selectedProtocol = proto },
-                                label = { Text(proto, style = MaterialTheme.typography.labelSmall) }
+                                label = {
+                                    Text(
+                                        if (proto == "ALL") strings.locFilterAll else proto,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
                             )
                         }
                     }
@@ -308,9 +324,12 @@ fun LocationsScreen(
                                 FilterChip(
                                     selected = selectedCountry == iso,
                                     onClick = { selectedCountry = iso },
+                                    leadingIcon = if (iso != "ALL") {
+                                        { CountryFlag(countryCode = iso, size = 18.dp) }
+                                    } else null,
                                     label = {
                                         Text(
-                                            if (iso == "ALL") "All Countries" else iso,
+                                            if (iso == "ALL") strings.locAllCountries else iso,
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
@@ -335,17 +354,17 @@ fun LocationsScreen(
         if (displayedEntries.isEmpty()) {
             item {
                 GoatGlassCard(modifier = Modifier.widthIn(max = 680.dp)) {
-                    Text("No Servers Match Current Filter", style = MaterialTheme.typography.titleMedium)
+                    Text(strings.locNoMatchTitle, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "GoatXr never fabricates built-in servers or fake latencies. Add manual servers, refresh ChillyProxy, connect Webshare, or import V2Ray/WireGuard/Proxy configs.",
+                        text = strings.locNoMatchBody,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = onNavigateToProxyHub) {
-                            Text("Open Proxy & Import Hub")
+                            Text(strings.locOpenProxyHub)
                         }
                         if (availabilityFilter != ServerAvailabilityFilter.ALL ||
                             selectedProtocol != "ALL" ||
@@ -360,7 +379,7 @@ fun LocationsScreen(
                                 selectedCountry = "ALL"
                                 selectedSource = "ALL"
                             }) {
-                                Text("Reset Filters")
+                                Text(strings.locResetFilters)
                             }
                         }
                     }
@@ -410,6 +429,7 @@ private fun CompactServerLocationCard(
     onClick: () -> Unit
 ) {
     val tokens = LocalGoatTokens.current
+    val strings = LocalGoatStrings.current
     val statusColor = liveStatusColor(entry.liveStatus)
     val netColor = networkStatusColor(entry.networkStatus)
     val shape = RoundedCornerShape(14.dp)
@@ -448,7 +468,7 @@ private fun CompactServerLocationCard(
                         maxLines = 1
                     )
                     Text(
-                        text = entry.countryName,
+                        text = entry.countryName.takeIf { !it.equals("Unknown", ignoreCase = true) } ?: strings.valueUnknown,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = tokens.cardSecondaryContentColor,
                         maxLines = 1,
@@ -498,13 +518,13 @@ private fun CompactServerLocationCard(
                     if (entry.favorite) {
                         Icon(
                             imageVector = Icons.Rounded.Favorite,
-                            contentDescription = "Favorite",
+                            contentDescription = strings.locFilterFavorites,
                             tint = AmberWarn,
                             modifier = Modifier.size(12.dp)
                         )
                     }
                     Text(
-                        text = entry.networkStatus.label,
+                        text = entry.networkStatus.localized(strings),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
                         color = netColor,
                         maxLines = 1
@@ -537,7 +557,7 @@ private fun CompactServerLocationCard(
                             .background(statusColor)
                     )
                     Text(
-                        text = entry.liveStatus.label,
+                        text = entry.liveStatus.localized(strings),
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                         color = statusColor,
                         maxLines = 1

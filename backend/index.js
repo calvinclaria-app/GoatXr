@@ -1,10 +1,11 @@
 /**
- * GoatXr Companion Backend Server (v1.3)
+ * GoatXr Companion Backend Server (v5.0)
  * Handles:
  *  - Firebase Auth ID Token verification & ADMIN role enforcement
  *  - Authoritative IP Geo-Access Policy verification (DE/FR/BE/PL/RU default, admin-editable)
  *  - Stripe Checkout + Stripe Connect onboarding + Webhook HMAC verification & idempotency
  *  - PayPal Orders v2 + Partner Referrals + Webhook signature verification & idempotency
+ *  - V5.0 VPS/VDS specification validation & protected buyer-seller inquiries
  *  - Audit event recording without leaking VPN/proxy secrets
  */
 const express = require('express');
@@ -102,6 +103,110 @@ async function requireAdmin(req, res, next) {
   }
   next();
 }
+
+function computePlatformFeeCents(priceCents, feeBps = 1000) {
+  const cleanPrice = Math.max(0, Math.round(Number(priceCents) || 0));
+  const cleanBps = Math.min(5000, Math.max(0, Math.round(Number(feeBps) || 0)));
+  return Math.round((cleanPrice * cleanBps) / 10000);
+}
+
+function validateVpsSpecs(input = {}) {
+  const errors = [];
+  const cpuCores = Number(input.cpuCores);
+  const ramGb = Number(input.ramGb);
+  const storageGb = Number(input.storageGb);
+  if (!Number.isInteger(cpuCores) || cpuCores < 1 || cpuCores > 512) {
+    errors.push('cpuCores must be an integer between 1 and 512.');
+  }
+  if (!Number.isInteger(ramGb) || ramGb < 1 || ramGb > 4096) {
+    errors.push('ramGb must be an integer between 1 and 4096.');
+  }
+  if (!Number.isInteger(storageGb) || storageGb < 5 || storageGb > 100000) {
+    errors.push('storageGb must be an integer between 5 and 100000.');
+  }
+  const storageType = String(input.storageType || '').trim();
+  if (storageType.length < 2 || storageType.length > 40) {
+    errors.push('storageType must be 2-40 characters (e.g. NVMe, SSD).');
+  }
+  const virtualizationType = String(input.virtualizationType || '').trim();
+  if (virtualizationType.length < 2 || virtualizationType.length > 40) {
+    errors.push('virtualizationType must be 2-40 characters (e.g. KVM, Bare Metal).');
+  }
+  return {
+    valid: errors.length === 0,
+    errors,
+    normalized: {
+      cpuCores: Number.isInteger(cpuCores) ? cpuCores : 0,
+      ramGb: Number.isInteger(ramGb) ? ramGb : 0,
+      storageGb: Number.isInteger(storageGb) ? storageGb : 0,
+      storageType: storageType.slice(0, 40),
+      networkSpeed: String(input.networkSpeed || '1 Gbps').trim().slice(0, 40),
+      trafficAllowance: String(input.trafficAllowance || 'Unlimited').trim().slice(0, 60),
+      datacenterLocation: String(input.datacenterLocation || '').trim().slice(0, 80),
+      virtualizationType: virtualizationType.slice(0, 40),
+      availableOs: String(input.availableOs || '').trim().slice(0, 120),
+      rootAccessIncluded: Boolean(input.rootAccessIncluded ?? true),
+      billingPeriod: String(input.billingPeriod || 'Monthly').trim().slice(0, 40),
+      availabilityStatus: String(input.availabilityStatus || 'IN_STOCK').trim().slice(0, 40)
+    }
+  };
+}
+
+app.get('/v1/health', (req, res) => {
+  res.json({
+    ok: true,
+    service: 'goatxr-backend',
+    version: '5.0.0',
+    stripeConfigured: Boolean(stripe && process.env.STRIPE_WEBHOOK_SECRET),
+    paypalConfigured: Boolean(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET)
+  });
+});
+
+app.post('/v1/marketplace/validate-vps', (req, res) => {
+  const result = validateVpsSpecs(req.body || {});
+  if (!result.valid) {
+    return res.status(400).json({ valid: false, errors: result.errors });
+  }
+  return res.json({ valid: true, normalized: result.normalized });
+});
+
+app.post('/v1/inquiries', requireAuth, async (req, res) => {
+  const { listingId, subject, message } = req.body || {};
+  if (!listingId || typeof listingId !== 'string') {
+    return res.status(400).json({ error: 'listingId is required' });
+  }
+  const cleanSubject = String(subject || '').trim();
+  const cleanMessage = String(message || '').trim();
+  if (cleanSubject.length < 2 || cleanSubject.length > 120) {
+    return res.status(400).json({ error: 'subject must be 2-120 characters' });
+  }
+  if (cleanMessage.length < 3 || cleanMessage.length > 1000) {
+    return res.status(400).json({ error: 'message must be 3-1000 characters' });
+  }
+  const listingSnap = await db.collection('marketplace_listings').doc(listingId).get();
+  if (!listingSnap.exists || !listingSnap.data()?.active) {
+    return res.status(404).json({ error: 'Active listing not found' });
+  }
+  const listing = listingSnap.data();
+  if (listing.sellerId === req.user.uid) {
+    return res.status(400).json({ error: 'Cannot send an inquiry to your own listing' });
+  }
+  const inquiryId = crypto.randomUUID().replace(/-/g, '_');
+  await db.collection('marketplace_inquiries').doc(inquiryId).set({
+    listingId,
+    listingTitle: String(listing.title || '').slice(0, 120),
+    buyerId: req.user.uid,
+    buyerName: String(req.user.name || 'Verified Buyer').slice(0, 80),
+    sellerId: listing.sellerId,
+    subject: cleanSubject,
+    message: cleanMessage,
+    replyMessage: '',
+    status: 'OPEN',
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  });
+  return res.status(201).json({ inquiryId, status: 'OPEN' });
+});
 
 async function settlePaidPurchase(purchaseId, provider, providerEventId, verifiedAmountCents) {
   const purchaseRef = db.collection('marketplace_purchases').doc(purchaseId);
@@ -335,4 +440,8 @@ app.post('/v1/admin/policy', requireAuth, requireAdmin, async (req, res) => {
 });
 
 const port = process.env.PORT || 8080;
-app.listen(port, () => console.log(`GoatXr backend listening on port ${port}`));
+if (require.main === module) {
+  app.listen(port, () => console.log(`GoatXr backend listening on port ${port}`));
+}
+
+module.exports = { app, validateVpsSpecs, computePlatformFeeCents };

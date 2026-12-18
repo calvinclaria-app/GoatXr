@@ -1,6 +1,6 @@
 package com.example.i18n
 
-fun ruStrings(): GoatStrings = enStrings().copy(
+fun ruStrings(): GoatStrings = enStrings().copyCore { copy(
     languageCode = "ru",
     noAdsPromise = "Без рекламы. Без навязанной оплаты. Только контроль.",
     navHome = "Главная",
@@ -65,9 +65,9 @@ fun ruStrings(): GoatStrings = enStrings().copy(
     refresh = "Обновить",
     loading = "Загрузка…",
     offlineError = "Нет подключения к интернету."
-)
+) }
 
-fun arStrings(): GoatStrings = enStrings().copy(
+fun arStrings(): GoatStrings = enStrings().copyCore { copy(
     languageCode = "ar",
     noAdsPromise = "بدون إعلانات. بدون اشتراك إجباري. تحكم كامل.",
     navHome = "الرئيسية",
@@ -160,9 +160,9 @@ fun arStrings(): GoatStrings = enStrings().copy(
     refresh = "تحديث",
     loading = "جاري التحميل…",
     offlineError = "لا يوجد اتصال بالإنترنت."
-)
+) }
 
-fun hiStrings(): GoatStrings = enStrings().copy(
+fun hiStrings(): GoatStrings = enStrings().copyCore { copy(
     languageCode = "hi",
     noAdsPromise = "कोई विज्ञापन नहीं। कोई जबरन भुगतान नहीं। पूरा नियंत्रण।",
     navHome = "होम",
@@ -215,9 +215,9 @@ fun hiStrings(): GoatStrings = enStrings().copy(
     refresh = "रीफ़्रेश",
     loading = "लोड हो रहा है…",
     offlineError = "इंटरनेट कनेक्शन नहीं है।"
-)
+) }
 
-fun idStrings(): GoatStrings = enStrings().copy(
+fun idStrings(): GoatStrings = enStrings().copyCore { copy(
     languageCode = "id",
     noAdsPromise = "Tanpa Iklan. Tanpa Langganan Paksa. Kendali Penuh.",
     navHome = "Beranda",
@@ -270,9 +270,9 @@ fun idStrings(): GoatStrings = enStrings().copy(
     refresh = "Muat ulang",
     loading = "Memuat…",
     offlineError = "Tidak ada koneksi internet."
-)
+) }
 
-fun zhCnStrings(): GoatStrings = enStrings().copy(
+fun zhCnStrings(): GoatStrings = enStrings().copyCore { copy(
     languageCode = "zh-CN",
     noAdsPromise = "无广告。无强制付费。完全掌控。",
     navHome = "首页",
@@ -338,4 +338,4 @@ fun zhCnStrings(): GoatStrings = enStrings().copy(
     refresh = "刷新",
     loading = "加载中…",
     offlineError = "无网络连接，请检查网络。"
-)
+) }
