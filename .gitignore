@@ -26,5 +26,6 @@ app/google-services.json
 .android-preview/
 .aistudio/
 .build-outputs/
+/build-logs/
 public/
 *-debug.log

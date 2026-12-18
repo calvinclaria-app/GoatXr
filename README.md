@@ -52,6 +52,10 @@
 # Build Android debug APK
 ./gradlew :app:assembleDebug --no-daemon
 
+# GitHub Actions Automated APK Build
+# Workflow: .github/workflows/build-apk.yml (triggers on workflow_dispatch and push to main)
+# Optional GitHub Secrets: DEBUG_KEYSTORE_BASE64, GOOGLE_SERVICES_JSON_BASE64, GOATXR_BACKEND_URL
+
 # Run backend unit & HTTP tests (Node 20+)
 cd backend && node --test test/marketplace.test.js
 

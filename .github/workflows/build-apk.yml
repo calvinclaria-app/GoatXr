@@ -1,0 +1,121 @@
+name: Build GoatXr Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug-apk:
+    name: Build & Verify Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Validate Gradle Wrapper files and integrity
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify Gradle Wrapper execution
+        run: |
+          mkdir -p build-logs
+          chmod +x gradlew
+          test -f gradlew
+          test -f gradlew.bat
+          test -f gradle/wrapper/gradle-wrapper.jar
+          test -f gradle/wrapper/gradle-wrapper.properties
+          ./gradlew --version --no-daemon 2>&1 | tee build-logs/gradle-version.log
+
+      - name: Prepare CI debug signing keystore & optional GitHub Secrets
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOATXR_BACKEND_URL: ${{ secrets.GOATXR_BACKEND_URL }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+          else
+            keytool -genkeypair -noprompt \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+          fi
+
+          if [ -n "$GOATXR_BACKEND_URL" ]; then
+            printf 'GOATXR_BACKEND_URL=%s\n' "$GOATXR_BACKEND_URL" > .env
+          fi
+
+      - name: Resolve Gradle dependencies
+        run: |
+          set -o pipefail
+          ./gradlew :app:dependencies --configuration debugCompileClasspath --no-daemon 2>&1 | tee build-logs/dependencies.log
+
+      - name: Run unit & Robolectric tests
+        run: |
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee build-logs/test-debug.log
+
+      - name: Build Debug APK
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee build-logs/assemble-debug.log
+
+      - name: Verify generated Debug APK
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "ERROR: Expected Debug APK not found or empty at $APK_PATH" >&2
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
+          sha256sum "$APK_PATH"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: goatxr-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Preserve complete build logs & test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: goatxr-build-logs
+          path: |
+            build-logs/
+            app/build/reports/tests/
+            app/build/reports/problems/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Clean ephemeral CI files
+        if: always()
+        run: rm -f debug.keystore app/google-services.json .env
