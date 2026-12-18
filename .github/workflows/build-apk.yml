@@ -25,7 +25,56 @@ jobs:
           java-version: "21"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "ERROR: Android SDK root not found at $SDK_ROOT" >&2
+            exit 1
+          fi
+
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER_BIN="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER_BIN="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -Vr | head -n 1 || true)"
+          fi
+
+          if [ -z "$SDKMANAGER_BIN" ] || [ ! -x "$SDKMANAGER_BIN" ]; then
+            echo "ERROR: Preinstalled cmdline-tools sdkmanager not found under $SDK_ROOT/cmdline-tools" >&2
+            exit 1
+          fi
+
+          CMDLINE_BIN_DIR="$(dirname "$SDKMANAGER_BIN")"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          export PATH="$CMDLINE_BIN_DIR:$SDK_ROOT/platform-tools:$SDK_ROOT/build-tools/36.0.0:$PATH"
+
+          echo "Using sdkmanager: $SDKMANAGER_BIN"
+          sdkmanager --version
+
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
+
+          sdkmanager --sdk_root="$SDK_ROOT" --install \
+            "platform-tools" \
+            "platforms;android-36.1" \
+            "build-tools;36.0.0"
+
+          test -d "$SDK_ROOT/platform-tools"
+          test -d "$SDK_ROOT/platforms/android-36.1"
+          test -d "$SDK_ROOT/build-tools/36.0.0"
+
+          {
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+          } >> "$GITHUB_ENV"
+
+          {
+            echo "$SDK_ROOT/platform-tools"
+            echo "$SDK_ROOT/build-tools/36.0.0"
+            echo "$CMDLINE_BIN_DIR"
+          } >> "$GITHUB_PATH"
 
       - name: Validate Gradle Wrapper files and integrity
         uses: gradle/actions/wrapper-validation@v4
