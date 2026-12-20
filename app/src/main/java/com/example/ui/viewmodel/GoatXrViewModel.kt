@@ -59,8 +59,15 @@ import com.example.data.remote.ProxyProviderRepository
 import com.example.data.remote.ProxyTester
 import com.example.data.remote.SingleFlightProbeRegistry
 import com.example.data.remote.WebshareService
+import com.example.data.model.ConnectionReport
+import com.example.data.model.IpLocationResult
+import com.example.data.model.IpLocationSourceStatus
+import com.example.data.model.NetworkPerformanceSample
 import com.example.data.model.NetworkStatus
+import com.example.data.model.ProtocolCapabilities
 import com.example.data.model.ProxyPingState
+import com.example.data.remote.NetworkPerformanceMonitor
+import com.example.data.remote.SmartIpIntelligence
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.BackupRepository
 import com.example.data.repository.CommunityRepository
@@ -93,6 +100,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -147,6 +156,16 @@ class GoatXrViewModel @JvmOverloads constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferencesSnapshot())
 
     val telemetry: StateFlow<ConnectionTelemetry> = GoatXrVpnService.telemetryState
+
+    private val smartIp = SmartIpIntelligence()
+    private val _connectionReport = MutableStateFlow(ConnectionReport())
+    val connectionReport: StateFlow<ConnectionReport> = _connectionReport.asStateFlow()
+    private val liveSamples = mutableListOf<NetworkPerformanceSample>()
+    private var liveSamplesSessionKey: String = ""
+    private var resolvedLocationIp: String = ""
+    private var resolvedIpLocation: IpLocationResult = IpLocationResult(
+        sourceStatus = IpLocationSourceStatus.DISCONNECTED
+    )
 
     val allProxies: StateFlow<List<ProxyProfileEntity>> = db.proxyProfileDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -383,6 +402,94 @@ class GoatXrViewModel @JvmOverloads constructor(
         }
         refreshGeoPolicy()
         startLiveMonitorLoop()
+        startLiveConnectionReportMonitor()
+    }
+
+    private fun startLiveConnectionReportMonitor() {
+        viewModelScope.launch(Dispatchers.IO) {
+            telemetry
+                .map {
+                    Triple(
+                        it.state == ConnectionState.CONNECTED,
+                        "${it.activeProfileId}|${it.serverHost}|${it.serverPort}",
+                        it.protocol
+                    )
+                }
+                .distinctUntilChanged()
+                .collectLatest { (connected, endpointKey, protocol) ->
+                    val isTcpOnly = protocol?.let {
+                        ProtocolCapabilities.resolve(it, engineAvailable = false).tcpOnlyMode
+                    } ?: false
+                    val protoLabel = protocol?.displayName ?: "—"
+
+                    if (!connected) {
+                        liveSamplesSessionKey = ""
+                        liveSamples.clear()
+                        resolvedLocationIp = ""
+                        resolvedIpLocation = IpLocationResult(
+                            sourceStatus = IpLocationSourceStatus.DISCONNECTED
+                        )
+                        _connectionReport.value = NetworkPerformanceMonitor.buildReport(
+                            connected = false,
+                            protocolLabel = protoLabel,
+                            isTcpOnly = isTcpOnly,
+                            samples = emptyList(),
+                            ipLocation = resolvedIpLocation
+                        )
+                        return@collectLatest
+                    }
+
+                    if (endpointKey != liveSamplesSessionKey) {
+                        liveSamplesSessionKey = endpointKey
+                        liveSamples.clear()
+                        resolvedLocationIp = ""
+                        resolvedIpLocation = IpLocationResult(
+                            sourceStatus = IpLocationSourceStatus.UNAVAILABLE
+                        )
+                    }
+
+                    _connectionReport.value = NetworkPerformanceMonitor.buildReport(
+                        connected = true,
+                        protocolLabel = protoLabel,
+                        isTcpOnly = isTcpOnly,
+                        samples = liveSamples.toList(),
+                        ipLocation = resolvedIpLocation
+                    )
+
+                    while (isActive) {
+                        val current = telemetry.value
+                        if (current.state != ConnectionState.CONNECTED) break
+
+                        if (current.exitIpVerified && current.publicIp.isNotBlank() &&
+                            current.publicIp != resolvedLocationIp
+                        ) {
+                            resolvedLocationIp = current.publicIp
+                            resolvedIpLocation = smartIp.lookupExitIp(
+                                exitIp = current.publicIp,
+                                isTunnelConnected = true
+                            )
+                        }
+
+                        val sample = NetworkPerformanceMonitor.measureTcpRtt(
+                            host = current.serverHost,
+                            port = current.serverPort
+                        )
+                        liveSamples.add(sample)
+                        if (liveSamples.size > NetworkPerformanceMonitor.DEFAULT_MAX_SAMPLES) {
+                            liveSamples.removeAt(0)
+                        }
+
+                        _connectionReport.value = NetworkPerformanceMonitor.buildReport(
+                            connected = true,
+                            protocolLabel = current.protocol?.displayName ?: protoLabel,
+                            isTcpOnly = isTcpOnly,
+                            samples = liveSamples.toList(),
+                            ipLocation = resolvedIpLocation
+                        )
+                        delay(3000L)
+                    }
+                }
+        }
     }
 
     private fun startLiveMonitorLoop() {

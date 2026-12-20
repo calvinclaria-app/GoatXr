@@ -439,9 +439,74 @@ app.post('/v1/admin/policy', requireAuth, requireAdmin, async (req, res) => {
   res.json({ ok: true });
 });
 
+// --- Smart IP Recognition Relay (keeps APIIP_ACCESS_KEY strictly server-side) ---
+const net = require('net');
+const ipLocationCache = new Map();
+const IP_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+
+function isPrivateOrReservedIp(ip) {
+  if (typeof ip !== 'string' || !net.isIP(ip.trim())) return true;
+  const clean = ip.trim().toLowerCase();
+  if (clean === '::1' || clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) return true;
+  const parts = clean.split('.').map(Number);
+  if (parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+    if (parts[0] === 10 || parts[0] === 127 || parts[0] === 0) return true;
+    if (parts[0] === 192 && parts[1] === 168) return true;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+    if (parts[0] === 169 && parts[1] === 254) return true;
+  }
+  return false;
+}
+
+const ipLookupLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false });
+
+async function handleIpLocationLookup(req, res) {
+  const accessKey = process.env.APIIP_ACCESS_KEY;
+  if (!accessKey) {
+    return res.status(503).json({ error: 'IP geolocation service is not configured on backend.' });
+  }
+  const rawIp = String((req.method === 'POST' ? req.body?.ip : req.query?.ip) || '').trim();
+  if (!rawIp || isPrivateOrReservedIp(rawIp)) {
+    return res.status(400).json({ error: 'A valid public IPv4 or IPv6 address is required.' });
+  }
+  const now = Date.now();
+  const cached = ipLocationCache.get(rawIp);
+  if (cached && cached.expiresAt > now) {
+    return res.json({ ...cached.data, cached: true });
+  }
+  try {
+    const fields = 'ip,continentCode,continentName,countryCode,countryName,countryNameNative,officialCountryName,regionCode,regionName,city';
+    const url = `https://apiip.net/api/check?ip=${encodeURIComponent(rawIp)}&accessKey=${encodeURIComponent(accessKey)}&fields=${fields}`;
+    const upstream = await fetch(url, { signal: AbortSignal.timeout(7000) });
+    if (!upstream.ok) {
+      return res.status(502).json({ error: 'Upstream geolocation lookup failed.' });
+    }
+    const body = await upstream.json();
+    const result = {
+      ip: String(body.ip || rawIp),
+      continentCode: String(body.continentCode || ''),
+      continentName: String(body.continentName || ''),
+      countryCode: String(body.countryCode || 'UN').toUpperCase(),
+      countryName: String(body.countryName || 'Unknown'),
+      countryNameNative: String(body.countryNameNative || ''),
+      officialCountryName: String(body.officialCountryName || ''),
+      regionCode: String(body.regionCode || ''),
+      regionName: String(body.regionName || ''),
+      city: String(body.city || '')
+    };
+    ipLocationCache.set(rawIp, { data: result, expiresAt: now + IP_CACHE_TTL_MS });
+    return res.json({ ...result, cached: false });
+  } catch (err) {
+    return res.status(502).json({ error: 'Geolocation request timed out or failed.' });
+  }
+}
+
+app.get('/v1/ip-location', ipLookupLimiter, handleIpLocationLookup);
+app.post('/v1/ip-location', ipLookupLimiter, handleIpLocationLookup);
+
 const port = process.env.PORT || 8080;
 if (require.main === module) {
   app.listen(port, () => console.log(`GoatXr backend listening on port ${port}`));
 }
 
-module.exports = { app, validateVpsSpecs, computePlatformFeeCents };
+module.exports = { app, validateVpsSpecs, computePlatformFeeCents, isPrivateOrReservedIp };

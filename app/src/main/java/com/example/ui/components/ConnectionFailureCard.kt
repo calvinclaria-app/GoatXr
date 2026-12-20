@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Terminal
@@ -84,9 +85,24 @@ fun ConnectionFailureCard(
         else -> CrimsonAlert
     }
 
+    val isNativeLoaded = telemetry.protocol?.let {
+        com.example.vpn.TunEngineAdapter.inspectCoreStatus(it).isLoaded
+    } ?: false
+    val engineCode = if (!isBlockedProfile && !isRegionRestricted) {
+        com.example.vpn.TunEngineAdapter.resolveEngineErrorCode(
+            category = category,
+            detail = telemetry.statusDetail,
+            isNativeLoaded = isNativeLoaded
+        )
+    } else null
+    val isMissingCore = engineCode == com.example.data.model.EngineErrorCode.CORE_NOT_FOUND ||
+        engineCode == com.example.data.model.EngineErrorCode.CORE_INITIALIZATION_FAILED ||
+        engineCode == com.example.data.model.EngineErrorCode.ABI_NOT_SUPPORTED
+
     val title = when {
         isBlockedProfile -> if (isTr) "Sunucu Politikası Engeli" else "Blocked Server Profile"
         isRegionRestricted -> if (isTr) "Bölgesel Erişim Kısıtlaması" else "Region Restricted"
+        isMissingCore && engineCode != null -> engineCode.title(language)
         category != null -> category.localizedTitle(language)
         else -> if (isTr) "Bağlantı Kurulamadı" else "Connection Failed"
     }
@@ -102,6 +118,7 @@ fun ConnectionFailureCard(
         } else {
             "Connection services are unavailable in your detected region."
         }
+        isMissingCore && engineCode != null -> engineCode.explanation(language)
         telemetry.statusDetail.isNotBlank() -> DiagnosticRedactor.redact(telemetry.statusDetail)
         category != null -> category.localizedExplanation(language, isExitRestriction = telemetry.isExitCountryRestriction)
         else -> if (isTr) "Uzak sunucuyla güvenli bağlantı doğrulanamadı." else "Could not verify a secure connection to the remote server."
@@ -114,7 +131,7 @@ fun ConnectionFailureCard(
         val label = telemetry.countryName.takeIf { it.isNotBlank() && !it.equals("Unknown", true) } ?: countryCode
         if (telemetry.exitIpVerified) label else "$label (${if (isTr) "doğrulanmadı" else "unverified"})"
     } else {
-        "Unknown"
+        if (isTr) "Bilinmiyor" else "Unknown"
     }
 
     val technicalReport = remember(telemetry, category) {
@@ -154,9 +171,10 @@ fun ConnectionFailureCard(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = accentColor
                 )
-                if (category != null) {
+                val codeBadge = engineCode?.name ?: category?.v8DiagnosticCode
+                if (codeBadge != null) {
                     Text(
-                        text = "${category.localizedLayer(language)} • ${category.v8DiagnosticCode}",
+                        text = "${category?.localizedLayer(language) ?: "VPN Motoru"} • $codeBadge",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.cardSecondaryContentColor,
                         maxLines = 1,
@@ -207,7 +225,16 @@ fun ConnectionFailureCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    CountryFlag(countryCode = countryCode, size = 16.dp)
+                    if (countryCode != "UN") {
+                        CountryFlag(countryCode = countryCode, size = 16.dp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = countryDisplay,
+                            tint = tokens.cardSecondaryContentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                     Text(
                         text = countryDisplay,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -245,7 +272,9 @@ fun ConnectionFailureCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val canRetry = !isBlockedProfile && !isRegionRestricted && (category?.retryable != false)
+            val canRetry = !isBlockedProfile && !isRegionRestricted &&
+                (category?.retryable != false) &&
+                (engineCode?.retryable != false)
             if (canRetry) {
                 Button(
                     onClick = onRetry,

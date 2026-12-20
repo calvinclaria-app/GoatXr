@@ -1,5 +1,10 @@
 package com.example.vpn
 
+import android.os.Build
+import com.example.data.model.ConnectionErrorCategory
+import com.example.data.model.CoreEngineStatus
+import com.example.data.model.EngineErrorCode
+import com.example.data.model.ProtocolCapabilities
 import com.example.data.model.ProtocolType
 import com.example.i18n.AppLanguage
 
@@ -18,26 +23,34 @@ data class TunnelEngineCapabilityReport(
     val supportsFullDeviceTcp: Boolean,
     val supportsFullDeviceUdp: Boolean,
     val supportsScopedHttpProxy: Boolean,
-    val supportsProtectedDnsRelay: Boolean
+    val supportsProtectedDnsRelay: Boolean,
+    val coreStatus: CoreEngineStatus? = null,
+    val protocolCapabilities: ProtocolCapabilities? = null
 ) {
     fun honestStatusMessage(language: AppLanguage): String {
         return if (isNativeEngineInstalled) {
-            if (language == AppLanguage.TR) {
+            if (protocol == ProtocolType.SOCKS4) {
+                if (language == AppLanguage.TR) {
+                    "SOCKS4 çekirdeği aktif (yalnızca TCP modu — UDP desteklenmez)."
+                } else {
+                    "SOCKS4 core active (TCP-only mode — UDP unsupported)."
+                }
+            } else if (language == AppLanguage.TR) {
                 "${protocol.displayName} tam TCP/UDP TUN motoru aktif."
             } else {
                 "${protocol.displayName} full TCP/UDP TUN engine active."
             }
         } else if (supportsScopedHttpProxy) {
             if (language == AppLanguage.TR) {
-                "Android 10+ kapsamlı HTTP/HTTPS Proxy + Korumalı DNS/DoH/DoT rölesi kullanılabilir; tam paket düzeyinde TCP/UDP tun2socks çekirdeği bu derlemede yüklü değil."
+                "Android 10+ kapsamlı HTTP/HTTPS Proxy + Korumalı DNS/DoH/DoT rölesi kullanılabilir; tam paket düzeyinde TCP/UDP TUN çekirdeği bu derlemede yüklü değil."
             } else {
-                "Android 10+ scoped HTTP/HTTPS Proxy + Protected DNS/DoH/DoT relay available; full packet-level TCP/UDP tun2socks core is not bundled in this build."
+                "Android 10+ scoped HTTP/HTTPS Proxy + Protected DNS/DoH/DoT relay available; full packet-level TCP/UDP TUN core is not bundled in this build."
             }
         } else {
             if (language == AppLanguage.TR) {
-                "Yapılandırma kaydedildi — çekirdek yüklü değil (${protocol.displayName} tam cihaz TUN motoru bağlı değil)."
+                EngineErrorCode.CORE_NOT_FOUND.explanationTr
             } else {
-                "Configuration saved — engine not installed (${protocol.displayName} native TUN engine is not linked in this build)."
+                EngineErrorCode.CORE_NOT_FOUND.explanationEn
             }
         }
     }
@@ -45,10 +58,19 @@ data class TunnelEngineCapabilityReport(
 
 /**
  * Honest native TUN engine adapter.
- * Probes for real native JNI engines (tun2socks, wireguard-go, libovpn, libxray/libsingbox)
- * without fabricating tunnel forwarding when native binaries are absent.
+ * Probes for real native JNI engines (libbox/sing-box, tun2socks, wireguard-go, libovpn, libxray)
+ * and device ABIs without fabricating tunnel forwarding when native binaries are absent.
  */
 object TunEngineAdapter {
+    private val KNOWN_SUPPORTED_ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+
+    val isSingBoxNativeLoaded: Boolean by lazy {
+        runCatching {
+            System.loadLibrary("box")
+            true
+        }.getOrDefault(false)
+    }
+
     val isNativeTun2SocksLoaded: Boolean by lazy {
         runCatching {
             System.loadLibrary("tun2socks")
@@ -77,35 +99,136 @@ object TunEngineAdapter {
         }.getOrDefault(false)
     }
 
+    val isAnySocksTunCoreLoaded: Boolean
+        get() = isSingBoxNativeLoaded || isNativeTun2SocksLoaded
+
+    fun detectDeviceAbis(): List<String> = runCatching {
+        Build.SUPPORTED_ABIS?.toList().orEmpty()
+    }.getOrDefault(emptyList())
+
+    fun inspectCoreStatus(
+        protocol: ProtocolType,
+        supportedAbis: List<String> = detectDeviceAbis(),
+        isNativeLoadedOverride: Boolean? = null
+    ): CoreEngineStatus {
+        val loaded = isNativeLoadedOverride ?: when (protocol) {
+            ProtocolType.SOCKS4, ProtocolType.SOCKS5, ProtocolType.HTTP, ProtocolType.HTTPS -> isAnySocksTunCoreLoaded
+            ProtocolType.WIREGUARD -> isWireGuardNativeLoaded || isSingBoxNativeLoaded
+            ProtocolType.OPENVPN -> isOpenVpnNativeLoaded
+            ProtocolType.V2RAY, ProtocolType.SHADOWSOCKS -> isV2RayCoreLoaded || isSingBoxNativeLoaded
+            ProtocolType.MTPROTO, ProtocolType.PPTP -> false
+        }
+        val activeAbi = supportedAbis.firstOrNull { it in KNOWN_SUPPORTED_ABIS }
+        val errorCode = when {
+            supportedAbis.isNotEmpty() && activeAbi == null -> EngineErrorCode.ABI_NOT_SUPPORTED
+            !loaded -> EngineErrorCode.CORE_NOT_FOUND
+            else -> null
+        }
+        val engineName = when (protocol) {
+            ProtocolType.SOCKS4, ProtocolType.SOCKS5 -> when {
+                isSingBoxNativeLoaded -> "sing-box (libbox)"
+                isNativeTun2SocksLoaded -> "tun2socks"
+                else -> "none (unbundled)"
+            }
+            ProtocolType.WIREGUARD -> if (isWireGuardNativeLoaded) "wireguard-go" else if (isSingBoxNativeLoaded) "sing-box (libbox)" else "none (unbundled)"
+            ProtocolType.OPENVPN -> if (isOpenVpnNativeLoaded) "ovpnexec" else "none (unbundled)"
+            ProtocolType.V2RAY, ProtocolType.SHADOWSOCKS -> if (isSingBoxNativeLoaded) "sing-box (libbox)" else if (isV2RayCoreLoaded) "gojni" else "none (unbundled)"
+            ProtocolType.HTTP, ProtocolType.HTTPS -> if (isSingBoxNativeLoaded) "sing-box (libbox)" else "Android Scoped Proxy"
+            ProtocolType.MTPROTO, ProtocolType.PPTP -> "unsupported"
+        }
+        val detail = when (errorCode) {
+            EngineErrorCode.ABI_NOT_SUPPORTED -> "No supported ABI among ${supportedAbis.joinToString()}"
+            EngineErrorCode.CORE_NOT_FOUND -> "Native core ($engineName) is not bundled in jniLibs for ${activeAbi ?: "device"}"
+            else -> "$engineName loaded (${activeAbi ?: "unknown ABI"})"
+        }
+        return CoreEngineStatus(
+            engineName = engineName,
+            isLoaded = loaded && errorCode == null,
+            supportedAbis = supportedAbis,
+            activeAbi = activeAbi,
+            errorCode = errorCode,
+            detail = detail
+        )
+    }
+
+    fun resolveEngineErrorCode(
+        category: ConnectionErrorCategory?,
+        detail: String = "",
+        isNativeLoaded: Boolean = false
+    ): EngineErrorCode {
+        val d = detail.lowercase()
+        return when (category) {
+            ConnectionErrorCategory.VPN_PERMISSION_DENIED,
+            ConnectionErrorCategory.VPN_PERMISSION_REVOKED -> EngineErrorCode.VPN_PERMISSION_DENIED
+            ConnectionErrorCategory.TUN_INTERFACE_FAILURE -> EngineErrorCode.TUN_INTERFACE_FAILED
+            ConnectionErrorCategory.UDP_NOT_SUPPORTED -> EngineErrorCode.UDP_UNSUPPORTED
+            ConnectionErrorCategory.DNS_RESOLUTION_FAILURE -> EngineErrorCode.DNS_ROUTE_FAILED
+            ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE -> {
+                if (d.contains("version") || d.contains("mismatch") || d.contains("non-socks")) {
+                    EngineErrorCode.SOCKS_VERSION_MISMATCH
+                } else {
+                    EngineErrorCode.SOCKS_HANDSHAKE_FAILED
+                }
+            }
+            ConnectionErrorCategory.UNSUPPORTED_PROTOCOL -> {
+                if (!isNativeLoaded) EngineErrorCode.CORE_NOT_FOUND else EngineErrorCode.CORE_INITIALIZATION_FAILED
+            }
+            else -> when {
+                d.contains("abi_not_supported") -> EngineErrorCode.ABI_NOT_SUPPORTED
+                d.contains("core_not_found") || d.contains("not bundled") || d.contains("not linked") -> EngineErrorCode.CORE_NOT_FOUND
+                d.contains("exit ip") -> EngineErrorCode.EXIT_IP_VERIFICATION_FAILED
+                d.contains("tunnel") && d.contains("verif") -> EngineErrorCode.TUNNEL_VERIFICATION_FAILED
+                else -> EngineErrorCode.CORE_INITIALIZATION_FAILED
+            }
+        }
+    }
+
     fun inspectCapability(protocol: ProtocolType, sdkInt: Int): TunnelEngineCapabilityReport {
         val scopedHttp = VpnEngineCapabilities.supportsSystemTunRelay(protocol, sdkInt)
+        val coreStatus = inspectCoreStatus(protocol)
+        val protoCaps = ProtocolCapabilities.resolve(
+            protocol = protocol,
+            engineAvailable = coreStatus.isLoaded,
+            isSocks4a = protocol == ProtocolType.SOCKS4,
+            verifiedUdpAssociate = false
+        )
         return when (protocol) {
             ProtocolType.HTTP, ProtocolType.HTTPS -> TunnelEngineCapabilityReport(
                 protocol = protocol,
-                engineKind = if (isNativeTun2SocksLoaded) TunnelEngineKind.NATIVE_TUN2SOCKS else TunnelEngineKind.SCOPED_HTTP_PROXY_PLUS_PROTECTED_DNS,
-                isNativeEngineInstalled = isNativeTun2SocksLoaded,
-                supportsFullDeviceTcp = isNativeTun2SocksLoaded,
-                supportsFullDeviceUdp = isNativeTun2SocksLoaded,
+                engineKind = when {
+                    isSingBoxNativeLoaded -> TunnelEngineKind.SINGBOX_OR_XRAY_CORE
+                    isNativeTun2SocksLoaded -> TunnelEngineKind.NATIVE_TUN2SOCKS
+                    else -> TunnelEngineKind.SCOPED_HTTP_PROXY_PLUS_PROTECTED_DNS
+                },
+                isNativeEngineInstalled = isAnySocksTunCoreLoaded,
+                supportsFullDeviceTcp = isAnySocksTunCoreLoaded,
+                supportsFullDeviceUdp = false,
                 supportsScopedHttpProxy = scopedHttp,
-                supportsProtectedDnsRelay = true
+                supportsProtectedDnsRelay = true,
+                coreStatus = coreStatus,
+                protocolCapabilities = protoCaps
             )
             ProtocolType.SOCKS5, ProtocolType.SOCKS4 -> TunnelEngineCapabilityReport(
                 protocol = protocol,
-                engineKind = TunnelEngineKind.NATIVE_TUN2SOCKS,
-                isNativeEngineInstalled = isNativeTun2SocksLoaded,
-                supportsFullDeviceTcp = isNativeTun2SocksLoaded,
-                supportsFullDeviceUdp = protocol == ProtocolType.SOCKS5 && isNativeTun2SocksLoaded,
+                engineKind = if (isSingBoxNativeLoaded) TunnelEngineKind.SINGBOX_OR_XRAY_CORE else TunnelEngineKind.NATIVE_TUN2SOCKS,
+                isNativeEngineInstalled = isAnySocksTunCoreLoaded,
+                supportsFullDeviceTcp = isAnySocksTunCoreLoaded,
+                supportsFullDeviceUdp = false, // Promoted to true only after verified UDP ASSOCIATE
                 supportsScopedHttpProxy = false,
-                supportsProtectedDnsRelay = true
+                supportsProtectedDnsRelay = true,
+                coreStatus = coreStatus,
+                protocolCapabilities = protoCaps
             )
             ProtocolType.WIREGUARD -> TunnelEngineCapabilityReport(
                 protocol = protocol,
-                engineKind = TunnelEngineKind.WIREGUARD_NATIVE,
-                isNativeEngineInstalled = isWireGuardNativeLoaded,
-                supportsFullDeviceTcp = isWireGuardNativeLoaded,
-                supportsFullDeviceUdp = isWireGuardNativeLoaded,
+                engineKind = if (isSingBoxNativeLoaded) TunnelEngineKind.SINGBOX_OR_XRAY_CORE else TunnelEngineKind.WIREGUARD_NATIVE,
+                isNativeEngineInstalled = isWireGuardNativeLoaded || isSingBoxNativeLoaded,
+                supportsFullDeviceTcp = isWireGuardNativeLoaded || isSingBoxNativeLoaded,
+                supportsFullDeviceUdp = isWireGuardNativeLoaded || isSingBoxNativeLoaded,
                 supportsScopedHttpProxy = false,
-                supportsProtectedDnsRelay = false
+                supportsProtectedDnsRelay = false,
+                coreStatus = coreStatus,
+                protocolCapabilities = protoCaps
             )
             ProtocolType.OPENVPN -> TunnelEngineCapabilityReport(
                 protocol = protocol,
@@ -114,16 +237,20 @@ object TunEngineAdapter {
                 supportsFullDeviceTcp = isOpenVpnNativeLoaded,
                 supportsFullDeviceUdp = isOpenVpnNativeLoaded,
                 supportsScopedHttpProxy = false,
-                supportsProtectedDnsRelay = false
+                supportsProtectedDnsRelay = false,
+                coreStatus = coreStatus,
+                protocolCapabilities = protoCaps
             )
             ProtocolType.V2RAY, ProtocolType.SHADOWSOCKS -> TunnelEngineCapabilityReport(
                 protocol = protocol,
                 engineKind = TunnelEngineKind.SINGBOX_OR_XRAY_CORE,
-                isNativeEngineInstalled = isV2RayCoreLoaded,
-                supportsFullDeviceTcp = isV2RayCoreLoaded,
-                supportsFullDeviceUdp = isV2RayCoreLoaded,
+                isNativeEngineInstalled = isV2RayCoreLoaded || isSingBoxNativeLoaded,
+                supportsFullDeviceTcp = isV2RayCoreLoaded || isSingBoxNativeLoaded,
+                supportsFullDeviceUdp = isV2RayCoreLoaded || isSingBoxNativeLoaded,
                 supportsScopedHttpProxy = false,
-                supportsProtectedDnsRelay = false
+                supportsProtectedDnsRelay = false,
+                coreStatus = coreStatus,
+                protocolCapabilities = protoCaps
             )
             ProtocolType.MTPROTO, ProtocolType.PPTP -> TunnelEngineCapabilityReport(
                 protocol = protocol,
@@ -132,7 +259,9 @@ object TunEngineAdapter {
                 supportsFullDeviceTcp = false,
                 supportsFullDeviceUdp = false,
                 supportsScopedHttpProxy = false,
-                supportsProtectedDnsRelay = false
+                supportsProtectedDnsRelay = false,
+                coreStatus = coreStatus,
+                protocolCapabilities = protoCaps
             )
         }
     }

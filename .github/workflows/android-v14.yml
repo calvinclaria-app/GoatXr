@@ -1,0 +1,164 @@
+name: GoatXr V14 Android Release Pipeline
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "v14*"
+      - "*v14*"
+    tags:
+      - "v14*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-v14-apk:
+    name: Build, Test & Verify GoatXr V14 APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "ERROR: Android SDK root not found at $SDK_ROOT" >&2
+            exit 1
+          fi
+          SDKMANAGER_BIN="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -Vr | head -n 1 || true)"
+          if [ -z "$SDKMANAGER_BIN" ] || [ ! -x "$SDKMANAGER_BIN" ]; then
+            echo "ERROR: sdkmanager not found under $SDK_ROOT/cmdline-tools" >&2
+            exit 1
+          fi
+          CMDLINE_BIN_DIR="$(dirname "$SDKMANAGER_BIN")"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          export PATH="$CMDLINE_BIN_DIR:$SDK_ROOT/platform-tools:$SDK_ROOT/build-tools/36.0.0:$PATH"
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
+          sdkmanager --sdk_root="$SDK_ROOT" --install \
+            "platform-tools" \
+            "platforms;android-36.1" \
+            "build-tools;36.0.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$CMDLINE_BIN_DIR" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_PATH"
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare CI debug signing keystore & optional secrets
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOATXR_BACKEND_URL: ${{ secrets.GOATXR_BACKEND_URL }}
+        run: |
+          mkdir -p build-logs
+          chmod +x gradlew
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+          fi
+          if [ -n "$GOATXR_BACKEND_URL" ]; then
+            echo "GOATXR_BACKEND_URL=$GOATXR_BACKEND_URL" > .env
+          fi
+
+      - name: Inspect native core & ABI packaging
+        run: |
+          echo "=== Native Libraries (.so) in app/src/main/jniLibs ===" | tee build-logs/native-core-check.txt
+          if [ -d app/src/main/jniLibs ]; then
+            find app/src/main/jniLibs -name "*.so" | sort | tee -a build-logs/native-core-check.txt
+          else
+            echo "WARNING: No native TUN core (.so) bundled under app/src/main/jniLibs. Full packet-level TUN engines (sing-box/tun2socks) are absent." | tee -a build-logs/native-core-check.txt
+          fi
+
+      - name: Run unit & Robolectric tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain 2>&1 | tee build-logs/unit-tests.log
+
+      - name: Run Android Lint
+        continue-on-error: true
+        run: ./gradlew :app:lintDebug --no-daemon --console=plain 2>&1 | tee build-logs/lint.log
+
+      - name: Assemble Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain 2>&1 | tee build-logs/assemble-debug.log
+
+      - name: Verify APK, generate SHA-256 checksum & build report
+        run: |
+          APK_PATH="$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)"
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: Debug APK not generated" >&2
+            exit 1
+          fi
+          mkdir -p artifacts
+          cp "$APK_PATH" artifacts/GoatXr-V14-debug.apk
+          sha256sum artifacts/GoatXr-V14-debug.apk > artifacts/GoatXr-V14-debug.apk.sha256
+          {
+            echo "GoatXr V14 Build Report"
+            echo "======================="
+            echo "Branch/Ref: ${GITHUB_REF}"
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Signing: DEBUG (release signing secrets not configured in workflow)"
+            echo "APK: GoatXr-V14-debug.apk"
+            echo "Size bytes: $(wc -c < artifacts/GoatXr-V14-debug.apk)"
+            echo "SHA-256: $(cat artifacts/GoatXr-V14-debug.apk.sha256)"
+            echo ""
+            cat build-logs/native-core-check.txt
+          } > artifacts/build-info.txt
+          cat artifacts/build-info.txt
+
+      - name: Optional Signed Release APK (only when real secrets exist)
+        if: env.KEYSTORE_BASE64 != '' && env.STORE_PASSWORD != '' && env.KEY_PASSWORD != ''
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release-upload.jks"
+          export KEYSTORE_PATH="$RUNNER_TEMP/release-upload.jks"
+          ./gradlew :app:assembleRelease --no-daemon --console=plain 2>&1 | tee build-logs/assemble-release.log
+          REL_APK="$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)"
+          if [ -n "$REL_APK" ] && [ -f "$REL_APK" ]; then
+            cp "$REL_APK" artifacts/GoatXr-V14-release-signed.apk
+            sha256sum artifacts/GoatXr-V14-release-signed.apk > artifacts/GoatXr-V14-release-signed.apk.sha256
+          fi
+          rm -f "$RUNNER_TEMP/release-upload.jks"
+
+      - name: Upload V14 APK, Checksum & Test Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: goatxr-v14-android-artifacts
+          path: |
+            artifacts/*
+            build-logs/*
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: warn
+          retention-days: 30

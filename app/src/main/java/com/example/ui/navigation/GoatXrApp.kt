@@ -116,6 +116,7 @@ fun GoatXrApp(
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
+    val connectionReport by viewModel.connectionReport.collectAsStateWithLifecycle()
     val geoDecision by viewModel.geoDecision.collectAsStateWithLifecycle()
     val proxies by viewModel.allProxies.collectAsStateWithLifecycle()
     val vpnProfiles by viewModel.vpnProfiles.collectAsStateWithLifecycle()
@@ -439,6 +440,7 @@ fun GoatXrApp(
                                 selectedProxy = selectedProxy,
                                 selectedVpn = selectedVpn,
                                 recentHistory = connectionHistory,
+                                connectionReport = connectionReport,
                                 onToggleConnect = {
                                     when {
                                         telemetry.state == ConnectionState.CONNECTED ||

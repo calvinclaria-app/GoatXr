@@ -95,6 +95,7 @@ import com.example.ui.components.CircularFlagBadge
 import com.example.ui.components.ConnectionFailureCard
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.GoatXrLogo
+import com.example.ui.components.LiveConnectionReportCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.AmberWarn
@@ -129,7 +130,11 @@ fun DashboardScreen(
     onOpenVip: () -> Unit,
     onChangeCityBgMode: (CityBackgroundMode) -> Unit,
     onDiagnosticRecovery: (DiagnosticRecoveryAction) -> Unit = {},
-    onReturnHomeFromFailure: () -> Unit = {}
+    onReturnHomeFromFailure: () -> Unit = {},
+    connectionReport: com.example.data.model.ConnectionReport = com.example.data.model.ConnectionReport(
+        connected = telemetry.state == ConnectionState.CONNECTED,
+        protocolLabel = telemetry.protocol?.displayName ?: "—"
+    )
 ) {
     val tokens = LocalGoatTokens.current
     val strings = LocalGoatStrings.current
@@ -330,6 +335,11 @@ fun DashboardScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     val displayDetail = when {
+                        telemetry.state.isFailure -> if (prefs.language == com.example.i18n.AppLanguage.TR) {
+                            "Ayrıntılar aşağıdaki tanılama kartında gösteriliyor."
+                        } else {
+                            "See diagnostics card below."
+                        }
                         telemetry.statusDetail.isBlank() ||
                             telemetry.statusDetail == "Select a verified profile or configure your own server." ->
                             strings.statusDefaultSelectPrompt
@@ -519,79 +529,12 @@ fun DashboardScreen(
             }
         }
 
-        // Honest Real Telemetry Grid
+        // Unified Smart Live Connection Report Card (replaces the 3 small telemetry tile rows)
         item {
-            Column(
-                modifier = Modifier.widthIn(max = 640.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TelemetryTile(
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Rounded.Public,
-                        label = strings.labelPublicIp,
-                        value = when {
-                            isExitVerified -> telemetry.publicIp
-                            isTunnelConnected -> strings.connectedExitIpUnverified
-                            else -> strings.valueUnknown
-                        },
-                        tint = CyanElectric
-                    )
-                    TelemetryTile(
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Rounded.Shield,
-                        label = strings.labelTunnelSecurity,
-                        value = if (isTunnelConnected) telemetry.encryptionSummary else strings.stateDisconnected,
-                        tint = TurquoiseVivid
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TelemetryTile(
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Rounded.ArrowDownward,
-                        label = strings.labelDownloadSpeed,
-                        value = if (isTunnelConnected) formatRate(telemetry.downloadBytesPerSec) else "0 B/s",
-                        tint = EmeraldSafe
-                    )
-                    TelemetryTile(
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Rounded.ArrowUpward,
-                        label = strings.labelUploadSpeed,
-                        value = if (isTunnelConnected) formatRate(telemetry.uploadBytesPerSec) else "0 B/s",
-                        tint = VioletAura
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TelemetryTile(
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Rounded.Speed,
-                        label = strings.labelSessionActivity,
-                        value = if (isTunnelConnected) {
-                            "↓ ${formatBytes(telemetry.totalDownBytes)} • ↑ ${formatBytes(telemetry.totalUpBytes)}"
-                        } else strings.valueIdle,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    val displayDns = if (telemetry.dnsSummary.isBlank() || telemetry.dnsSummary == "System Default") {
-                        strings.dnsSystemDefault
-                    } else telemetry.dnsSummary
-                    TelemetryTile(
-                        modifier = Modifier.weight(1f),
-                        icon = Icons.Rounded.Timer,
-                        label = strings.labelDnsResolver,
-                        value = displayDns,
-                        tint = AmberWarn
-                    )
-                }
-            }
+            LiveConnectionReportCard(
+                report = connectionReport,
+                modifier = Modifier.widthIn(max = 640.dp)
+            )
         }
 
         // Bootstrap Quick Access 2x2 Grid Cards
