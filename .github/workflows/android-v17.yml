@@ -1,0 +1,154 @@
+name: GoatXr V17 Android Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_release:
+        description: "Attempt signed release APK when signing secrets exist"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+  push:
+    branches:
+      - release/goatxr-v17
+      - main
+    tags:
+      - "v17*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-v17:
+    name: Test, Lint, Inspect Native Cores & Build V17 APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK (valid packages only, no obsolete 'tools')
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          for candidate in \
+            "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+            "${SDK_ROOT}/cmdline-tools/bin/sdkmanager" \
+            "$(command -v sdkmanager || true)"; do
+            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: preinstalled sdkmanager not found" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
+          echo "${SDK_ROOT}/build-tools/36.0.0" >> "$GITHUB_PATH"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/goatxr-v17' }}
+
+      - name: Ensure gradlew is executable
+        run: chmod +x ./gradlew
+
+      - name: Inspect native tunnel core packaging & ABI coverage
+        shell: bash
+        run: |
+          mkdir -p build-reports
+          echo "=== GoatXr V17 Native Core & ABI Check ===" > build-reports/native-core-report-v17.txt
+          if [ -d app/src/main/jniLibs ]; then
+            find app/src/main/jniLibs -type f | sort >> build-reports/native-core-report-v17.txt
+          else
+            echo "STATUS: app/src/main/jniLibs absent — native TUN engines (libbox/tun2socks/wg-go/ovpnexec/gojni) are UNBUNDLED." >> build-reports/native-core-report-v17.txt
+          fi
+          cat build-reports/native-core-report-v17.txt
+
+      - name: Verify no hardcoded secret keys in Android sources
+        shell: bash
+        run: |
+          if grep -rnE "(APIIP_ACCESS_KEY|GEMINI_API_KEY)\s*=\s*['\"][^'\"]+['\"]" app/src/main/; then
+            echo "ERROR: Hardcoded secret key detected in Android source!" >&2
+            exit 1
+          fi
+          echo "Security scan passed: no hardcoded apiip or Gemini API keys in Android source."
+
+      - name: Run unit & Robolectric tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Run Android Lint (non-blocking report)
+        continue-on-error: true
+        run: ./gradlew :app:lintDebug --no-daemon --console=plain
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: Build Signed Release APK (only when real keystore secrets exist)
+        id: release_apk
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [ "${{ github.event.inputs.build_release }}" = "true" ] && \
+             [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${PWD}/my-upload-key.jks"
+            export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
+            ./gradlew :app:assembleRelease --no-daemon --console=plain
+            rm -f "${PWD}/my-upload-key.jks"
+            echo "signed_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Release signing secrets absent or skipped — debug APK produced only."
+            echo "signed_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Inspect APK contents, generate SHA-256 checksums & V17 build report
+        shell: bash
+        run: |
+          mkdir -p dist-v17
+          cp app/build/outputs/apk/debug/app-debug.apk dist-v17/GoatXr-V17-debug.apk
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk dist-v17/GoatXr-V17-release.apk
+          fi
+          (cd dist-v17 && sha256sum *.apk > SHA256SUMS.txt)
+          {
+            echo "Project: GoatXr V17"
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Ref: ${GITHUB_REF}"
+            echo "Signed Release Built: ${{ steps.release_apk.outputs.signed_release }}"
+            echo "=== APK Checksums ==="
+            cat dist-v17/SHA256SUMS.txt
+            echo "=== Packaged .so Libraries in Debug APK ==="
+            (unzip -l dist-v17/GoatXr-V17-debug.apk | grep '\.so$' || echo "No native .so files packaged.")
+            echo "=== Native Core Check ==="
+            cat build-reports/native-core-report-v17.txt
+          } > dist-v17/build-report-v17.txt
+          cat dist-v17/build-report-v17.txt
+
+      - name: Upload V17 APK, checksums, test & lint reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: goatxr-v17-apk
+          path: |
+            dist-v17/*
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: warn
+          retention-days: 30

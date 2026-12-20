@@ -15,11 +15,12 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.ui.theme.ThemeMode
+import com.example.ai.configureAppCheck
 import com.example.i18n.GoatStringsRegistry
 import com.example.i18n.LocalGoatStrings
 import com.example.ui.navigation.GoatXrApp
 import com.example.ui.theme.GoatXrTheme
+import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.GoatXrViewModel
 
 class MainActivity : ComponentActivity() {
@@ -29,6 +30,10 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
+
+        // Configure Firebase App Check with launch intent before any UI, ViewModel, or Firebase call
+        configureAppCheck(this, intent)
+
         setContent {
             val viewModel: GoatXrViewModel = viewModel()
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()

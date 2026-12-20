@@ -71,6 +71,7 @@ import com.example.data.remote.PaymentCheckoutResult
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalGoatStrings
 import com.example.ui.components.GoatXrBackdrop
+import com.example.ui.components.GoatXrBootSplash
 import com.example.ui.components.RestrictedRegionBanner
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DatabaseCenterScreen
@@ -170,6 +171,7 @@ fun GoatXrApp(
     var currentTab by rememberSaveable { mutableStateOf(MainDestination.HOME) }
     var proxyHubTab by rememberSaveable { mutableStateOf(ProxyHubTab.FREE_PROXY) }
     var settingsSubRoute by rememberSaveable { mutableStateOf(SettingsSubRoute.HUB) }
+    var showBootSplash by rememberSaveable { mutableStateOf(true) }
 
     var pendingConnectAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -477,6 +479,14 @@ fun GoatXrApp(
                                 onOpenServers = { currentTab = MainDestination.SERVER_HUB },
                                 onOpenConnectionLab = {
                                     settingsSubRoute = SettingsSubRoute.CONNECTION_LAB
+                                    currentTab = MainDestination.SETTINGS
+                                },
+                                onOpenEngineHealth = {
+                                    settingsSubRoute = SettingsSubRoute.ENGINE_HEALTH
+                                    currentTab = MainDestination.SETTINGS
+                                },
+                                onOpenAiAssistant = {
+                                    settingsSubRoute = SettingsSubRoute.AI_ASSISTANT
                                     currentTab = MainDestination.SETTINGS
                                 },
                                 onOpenSettings = {
@@ -835,5 +845,9 @@ fun GoatXrApp(
                 }
             }
         }
+    }
+
+    if (showBootSplash) {
+        GoatXrBootSplash(onFinished = { showBootSplash = false })
     }
 }

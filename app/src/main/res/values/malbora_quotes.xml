@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Editable offline quotes attributed to fictional character "Malbora Kazım" -->
+    <string-array name="malbora_kazim_quotes">
+        <item>Keçi yolunu kaybetmez, sadece farklı bir sunucu dener.</item>
+        <item>Bağlantı yoksa sorun evrende değil, çekirdektedir.</item>
+        <item>Sabır iyidir, ama çalışan sunucu daha iyidir.</item>
+        <item>Düşük ping vaat eder, çalışan tünel teslim eder.</item>
+        <item>Her kapalı port bir hikaye anlatır, ama paket geçirmez.</item>
+        <item>Dağın tepesinde bile DNS düzgün kurulmazsa yol uzar.</item>
+        <item>Keçi gibi inatçı ol, ama aynı bozuk proxy ile inatlaşma.</item>
+        <item>Ağ yavaşsa nefes al, protokolünü kontrol et.</item>
+    </string-array>
+    <string name="malbora_kazim_attribution" translatable="false">— Malbora Kazım</string>
+</resources>

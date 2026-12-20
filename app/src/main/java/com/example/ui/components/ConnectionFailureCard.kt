@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -71,7 +73,9 @@ fun ConnectionFailureCard(
     onChangeServer: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onReturnHome: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTestEndpoint: (() -> Unit)? = null,
+    onAskAi: (() -> Unit)? = null
 ) {
     val tokens = LocalGoatTokens.current
     var showTechnical by remember { mutableStateOf(false) }
@@ -253,6 +257,16 @@ fun ConnectionFailureCard(
                     mono = true
                 )
             }
+            val failedStageLabel = when {
+                isMissingCore -> "STAGE_4_ENGINE • Motor & ABI"
+                telemetry.tunnelVerificationStage.isNotBlank() -> telemetry.tunnelVerificationStage
+                else -> "STAGE_5_VPN_TUN"
+            }
+            DiagnosticMetaRow(
+                label = if (isTr) "Başarısız Aşama" else "Failed Stage",
+                value = failedStageLabel,
+                mono = true
+            )
         }
 
         if (category != null) {
@@ -301,6 +315,26 @@ fun ConnectionFailureCard(
                 Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(if (isTr) "Tanılamayı Aç" else "Open Diagnostics")
+            }
+            if (onTestEndpoint != null) {
+                OutlinedButton(
+                    onClick = onTestEndpoint,
+                    modifier = Modifier.testTag("diagnostic_test_endpoint_button")
+                ) {
+                    Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isTr) "Uç Noktayı Test Et" else "Test Endpoint")
+                }
+            }
+            if (onAskAi != null) {
+                OutlinedButton(
+                    onClick = onAskAi,
+                    modifier = Modifier.testTag("diagnostic_ask_ai_button")
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isTr) "AI'a Sor" else "Ask AI")
+                }
             }
             TextButton(
                 onClick = onReturnHome,

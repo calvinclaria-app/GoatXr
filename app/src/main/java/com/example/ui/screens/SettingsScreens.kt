@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CloudQueue
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Science
@@ -151,6 +153,8 @@ enum class SettingsSubRoute(val title: String, val subtitle: String, val icon: I
     ADVANCED_PING("Advanced Ping Lab", "Real TCP, HTTP/HTTPS, ICMP & SOCKS probes + CSV/JSON", Icons.Rounded.Speed),
     GAMING_MESH("Goat Gaming Mesh", "Private virtual gaming rooms for authorized peers", Icons.Rounded.SportsEsports),
     GOAT_HOST("Goat Host Mode", "Authenticated private local proxy/relay server", Icons.Rounded.WifiTethering),
+    ENGINE_HEALTH("Engine Health & Test", "CORE_NOT_FOUND diagnosis, ABIs, modes & endpoint test", Icons.Rounded.Memory),
+    AI_ASSISTANT("AI Network Assistant", "Gemini-powered redacted network diagnostics assistant", Icons.Rounded.AutoAwesome),
     OPEN_SOURCE("Open Source & Licenses", "Repository license status, release notes & notices", Icons.Rounded.Gavel)
 }
 
@@ -418,6 +422,24 @@ fun SettingsRootScreen(
             SettingsSubRoute.ADVANCED_PING -> AdvancedPingLabScreen(onShowMessage = onShowMessage)
             SettingsSubRoute.GAMING_MESH -> GoatGamingMeshScreen(onShowMessage = onShowMessage)
             SettingsSubRoute.GOAT_HOST -> GoatHostScreen(onShowMessage = onShowMessage)
+            SettingsSubRoute.ENGINE_HEALTH -> EngineHealthScreen(
+                initialHost = selectedProxy?.host.orEmpty().ifBlank { telemetry.serverHost },
+                initialPort = (selectedProxy?.port ?: telemetry.serverPort.takeIf { it > 0 } ?: 4145).toString(),
+                initialProtocol = com.example.data.model.ProtocolType.entries
+                    .firstOrNull { it.name.equals(selectedProxy?.protocol, ignoreCase = true) }
+                    ?: telemetry.protocol
+                    ?: com.example.data.model.ProtocolType.SOCKS5,
+                onShowMessage = onShowMessage
+            )
+            SettingsSubRoute.AI_ASSISTANT -> GoatXrAiAssistantScreen(
+                redactedDiagnosticContext = buildString {
+                    append("State=${telemetry.state.name}")
+                    append(", Protocol=${telemetry.protocol?.name ?: selectedProxy?.protocol ?: "UNKNOWN"}")
+                    append(", Engine=${telemetry.activeEngineLabel}")
+                    if (telemetry.errorCategory != null) append(", Error=${telemetry.errorCategory.name}")
+                    if (telemetry.statusDetail.isNotBlank()) append(", Detail=${telemetry.statusDetail}")
+                }
+            )
             SettingsSubRoute.OPEN_SOURCE -> OpenSourceLicensesScreen()
         }
     }
@@ -468,6 +490,8 @@ private fun SettingsHubList(
                 SettingsSubRoute.ADVANCED_PING,
                 SettingsSubRoute.GAMING_MESH,
                 SettingsSubRoute.GOAT_HOST -> "V16"
+                SettingsSubRoute.ENGINE_HEALTH -> "V17"
+                SettingsSubRoute.AI_ASSISTANT -> "AI"
                 SettingsSubRoute.ADMIN -> strings.marketTabAdmin
                 else -> null
             }

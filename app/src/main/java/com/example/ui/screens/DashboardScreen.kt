@@ -106,6 +106,7 @@ import com.example.ui.theme.LocalGoatTokens
 import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.theme.TurquoiseVivid
 import com.example.ui.theme.VioletAura
+import com.example.util.AppVersionInfo
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.delay
 
@@ -125,6 +126,8 @@ fun DashboardScreen(
     onOpenProtocols: () -> Unit,
     onOpenServers: () -> Unit = {},
     onOpenConnectionLab: () -> Unit = {},
+    onOpenEngineHealth: () -> Unit = {},
+    onOpenAiAssistant: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenAccount: () -> Unit,
     onOpenVip: () -> Unit,
@@ -199,9 +202,12 @@ fun DashboardScreen(
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "GoatXr",
+                                text = AppVersionInfo.headerBrandLabel(),
                                 style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("dashboard_dynamic_version_title")
                             )
                             Text(
                                 text = strings.slogan,
@@ -396,7 +402,9 @@ fun DashboardScreen(
                     onRetry = { onDiagnosticRecovery(DiagnosticRecoveryAction.RETRY_CONNECTION) },
                     onChangeServer = { onDiagnosticRecovery(DiagnosticRecoveryAction.OPEN_LOCATIONS) },
                     onOpenDiagnostics = { onDiagnosticRecovery(DiagnosticRecoveryAction.OPEN_CONNECTION_LAB) },
-                    onReturnHome = onReturnHomeFromFailure
+                    onReturnHome = onReturnHomeFromFailure,
+                    onTestEndpoint = onOpenEngineHealth,
+                    onAskAi = onOpenAiAssistant
                 )
             }
         }
