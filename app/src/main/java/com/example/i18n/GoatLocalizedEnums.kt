@@ -263,6 +263,9 @@ fun SettingsSubRoute.localizedTitle(strings: GoatStrings): String = when (this) 
     SettingsSubRoute.ADMIN -> strings.setRouteAdminTitle
     SettingsSubRoute.ABOUT -> strings.setRouteAboutTitle
     SettingsSubRoute.ROADMAP_V122 -> if (isTr(strings)) "V12.2 Yol Haritası" else "V12.2 Roadmap"
+    SettingsSubRoute.ADVANCED_PING -> if (isTr(strings)) "Gelişmiş Ping Laboratuvarı" else "Advanced Ping Lab"
+    SettingsSubRoute.GAMING_MESH -> "Goat Gaming Mesh"
+    SettingsSubRoute.GOAT_HOST -> "Goat Host Mode"
     SettingsSubRoute.OPEN_SOURCE -> strings.setRouteOpenSourceTitle
 }
 
@@ -287,5 +290,8 @@ fun SettingsSubRoute.localizedSubtitle(strings: GoatStrings): String = when (thi
     SettingsSubRoute.ADMIN -> strings.setRouteAdminSub
     SettingsSubRoute.ABOUT -> strings.setRouteAboutSub
     SettingsSubRoute.ROADMAP_V122 -> if (isTr(strings)) "Planlanan modüller ve özellik bayrakları (aktif değil)" else "Planned modules and feature flags (not operational)"
+    SettingsSubRoute.ADVANCED_PING -> if (isTr(strings)) "Gerçek TCP, HTTP/HTTPS, ICMP ve SOCKS ölçümleri + CSV/JSON" else "Real TCP, HTTP/HTTPS, ICMP & SOCKS probes + CSV/JSON"
+    SettingsSubRoute.GAMING_MESH -> if (isTr(strings)) "Yetkili arkadaşlar için özel sanal oyun odaları" else "Private virtual gaming rooms for authorized peers"
+    SettingsSubRoute.GOAT_HOST -> if (isTr(strings)) "Kimlik doğrulamalı özel yerel proxy/röle sunucusu" else "Authenticated private local proxy/relay server"
     SettingsSubRoute.OPEN_SOURCE -> strings.setRouteOpenSourceSub
 }

@@ -117,6 +117,9 @@ fun GoatXrApp(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val connectionReport by viewModel.connectionReport.collectAsStateWithLifecycle()
+    val proxMintQuery by viewModel.proxMintQuery.collectAsStateWithLifecycle()
+    val proxMintResult by viewModel.proxMintResult.collectAsStateWithLifecycle()
+    val isProxMintLoading by viewModel.isProxMintLoading.collectAsStateWithLifecycle()
     val geoDecision by viewModel.geoDecision.collectAsStateWithLifecycle()
     val proxies by viewModel.allProxies.collectAsStateWithLifecycle()
     val vpnProfiles by viewModel.vpnProfiles.collectAsStateWithLifecycle()
@@ -676,7 +679,14 @@ fun GoatXrApp(
                                     if (selected != null) {
                                         viewModel.selectProfile(selected.id, "PROXY")
                                     }
-                                }
+                                },
+                                proxMintQuery = proxMintQuery,
+                                proxMintResult = proxMintResult,
+                                isProxMintLoading = isProxMintLoading,
+                                onProxMintQueryChange = viewModel::updateProxMintQuery,
+                                onRefreshProxMint = viewModel::refreshProxMint,
+                                onImportProxMint = viewModel::importProxMintCurrentPage,
+                                onTestProxMintImported = viewModel::testProxMintImported
                             )
 
                             MainDestination.SERVER_HUB -> ServerHubScreen(
@@ -815,7 +825,9 @@ fun GoatXrApp(
                                 onSetExperimentalRoutingMode = viewModel::setExperimentalRoutingMode,
                                 onSetExperimentalModeEnabled = viewModel::setExperimentalModeEnabled,
                                 onAcceptExperimentalDisclosure = viewModel::acceptExperimentalDisclosureAndEnable,
-                                onUseStandardProxyMode = viewModel::useStandardProxyMode
+                                onUseStandardProxyMode = viewModel::useStandardProxyMode,
+                                onSetSmartFailoverMode = viewModel::setSmartFailoverMode,
+                                onSetSmartFailoverMaxAttempts = viewModel::setSmartFailoverMaxAttempts
                             )
                         }
                         }

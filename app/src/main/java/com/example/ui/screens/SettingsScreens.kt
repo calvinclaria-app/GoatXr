@@ -44,8 +44,11 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsApplications
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,6 +96,7 @@ import com.example.data.model.AppRoutingMode
 import com.example.data.model.ConnectionTelemetry
 import com.example.data.model.DnsMode
 import com.example.data.model.LauncherIconOption
+import com.example.data.model.SmartFailoverMode
 import com.example.data.repository.FileConfigInspectionResult
 import com.example.data.repository.HallOfFameSummary
 import com.example.i18n.AppLanguage
@@ -144,6 +148,9 @@ enum class SettingsSubRoute(val title: String, val subtitle: String, val icon: I
     ADMIN("Admin Moderation", "Geo access/exit policies, listings & reports", Icons.Rounded.AdminPanelSettings),
     ABOUT("About GoatXr", "Your Network. Your Rules.", Icons.Rounded.Info),
     ROADMAP_V122("V12.2 Feature Roadmap", "Planned & experimental modules (not yet operational)", Icons.Rounded.Science),
+    ADVANCED_PING("Advanced Ping Lab", "Real TCP, HTTP/HTTPS, ICMP & SOCKS probes + CSV/JSON", Icons.Rounded.Speed),
+    GAMING_MESH("Goat Gaming Mesh", "Private virtual gaming rooms for authorized peers", Icons.Rounded.SportsEsports),
+    GOAT_HOST("Goat Host Mode", "Authenticated private local proxy/relay server", Icons.Rounded.WifiTethering),
     OPEN_SOURCE("Open Source & Licenses", "Repository license status, release notes & notices", Icons.Rounded.Gavel)
 }
 
@@ -224,7 +231,9 @@ fun SettingsRootScreen(
     onSetExperimentalRoutingMode: (AppRoutingMode) -> Unit,
     onSetExperimentalModeEnabled: (Boolean) -> Unit,
     onAcceptExperimentalDisclosure: () -> Unit,
-    onUseStandardProxyMode: () -> Unit
+    onUseStandardProxyMode: () -> Unit,
+    onSetSmartFailoverMode: (SmartFailoverMode) -> Unit = {},
+    onSetSmartFailoverMaxAttempts: (Int) -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
 
@@ -395,13 +404,20 @@ fun SettingsRootScreen(
                 onClearHistory = onClearHistory,
                 onClearFreeCache = onClearFreeProxyCache,
                 onDeleteAccount = onDeleteAccount,
-                isSignedIn = currentUser != null
+                isSignedIn = currentUser != null,
+                smartFailoverMode = prefs.smartFailoverMode,
+                smartFailoverMaxAttempts = prefs.smartFailoverMaxAttempts,
+                onSetSmartFailoverMode = onSetSmartFailoverMode,
+                onSetSmartFailoverMaxAttempts = onSetSmartFailoverMaxAttempts
             )
             SettingsSubRoute.ADMIN -> onOpenAdminPanel()
             SettingsSubRoute.ABOUT -> AboutGoatXrSubScreen(
                 onOpenOpenSource = { onNavigateSubRoute(SettingsSubRoute.OPEN_SOURCE) }
             )
             SettingsSubRoute.ROADMAP_V122 -> V122RoadmapSubScreen(language = prefs.language)
+            SettingsSubRoute.ADVANCED_PING -> AdvancedPingLabScreen(onShowMessage = onShowMessage)
+            SettingsSubRoute.GAMING_MESH -> GoatGamingMeshScreen(onShowMessage = onShowMessage)
+            SettingsSubRoute.GOAT_HOST -> GoatHostScreen(onShowMessage = onShowMessage)
             SettingsSubRoute.OPEN_SOURCE -> OpenSourceLicensesScreen()
         }
     }
@@ -449,6 +465,9 @@ private fun SettingsHubList(
                 SettingsSubRoute.ACCOUNT -> if (currentUser != null) strings.settingsGoogleLinked else strings.settingsGuestLabel
                 SettingsSubRoute.EXPERIMENTAL_LAB -> if (prefs.experimentalModeEnabled && prefs.experimentalDisclosureAccepted) "ACTIVE" else "STANDARD"
                 SettingsSubRoute.ROADMAP_V122 -> "PLANNED"
+                SettingsSubRoute.ADVANCED_PING,
+                SettingsSubRoute.GAMING_MESH,
+                SettingsSubRoute.GOAT_HOST -> "V16"
                 SettingsSubRoute.ADMIN -> strings.marketTabAdmin
                 else -> null
             }

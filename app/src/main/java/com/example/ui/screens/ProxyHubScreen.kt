@@ -104,7 +104,14 @@ fun ProxyHubScreen(
     onShowMessage: (String) -> Unit,
     onRetestQuarantined: (ProxyProfileEntity) -> Unit = onTestProxy,
     onRestoreQuarantined: (ProxyProfileEntity) -> Unit = onTestProxy,
-    onSelectBestVerified: () -> Unit = {}
+    onSelectBestVerified: () -> Unit = {},
+    proxMintQuery: com.example.data.remote.ProxMintQuery = com.example.data.remote.ProxMintQuery(),
+    proxMintResult: com.example.data.remote.ProxMintPageResult? = null,
+    isProxMintLoading: Boolean = false,
+    onProxMintQueryChange: (com.example.data.remote.ProxMintQuery) -> Unit = {},
+    onRefreshProxMint: (Boolean) -> Unit = {},
+    onImportProxMint: () -> Unit = {},
+    onTestProxMintImported: () -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(initialTab.ordinal) }
@@ -190,7 +197,14 @@ fun ProxyHubScreen(
                     selectedTabIndex = ProxyHubTab.IMPORT_EXPORT.ordinal
                     onTabSelected(ProxyHubTab.IMPORT_EXPORT)
                 },
-                onSelectBestVerified = onSelectBestVerified
+                onSelectBestVerified = onSelectBestVerified,
+                proxMintQuery = proxMintQuery,
+                proxMintResult = proxMintResult,
+                isProxMintLoading = isProxMintLoading,
+                onProxMintQueryChange = onProxMintQueryChange,
+                onRefreshProxMint = onRefreshProxMint,
+                onImportProxMint = onImportProxMint,
+                onTestProxMintImported = onTestProxMintImported
             )
             ProxyHubTab.MANUAL -> ManualProfilesTab(
                 proxies = proxies.filter { it.sourceType == "USER_OWNED" || it.sourceType == "IMPORTED" || it.sourceType == "COMMUNITY" },

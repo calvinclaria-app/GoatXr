@@ -60,6 +60,8 @@ import com.example.data.local.DnsConfigurationEntity
 import com.example.data.local.UserPreferencesSnapshot
 import com.example.data.model.ConnectionTelemetry
 import com.example.data.model.LauncherIconOption
+import com.example.data.model.SmartFailoverEngine
+import com.example.data.model.SmartFailoverMode
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalGoatStrings
 import com.example.i18n.localized
@@ -568,7 +570,11 @@ fun SecurityPrivacySubScreen(
     onClearHistory: () -> Unit,
     onClearFreeCache: () -> Unit,
     onDeleteAccount: () -> Unit,
-    isSignedIn: Boolean
+    isSignedIn: Boolean,
+    smartFailoverMode: SmartFailoverMode = SmartFailoverMode.OFF,
+    smartFailoverMaxAttempts: Int = SmartFailoverEngine.DEFAULT_MAX_ATTEMPTS,
+    onSetSmartFailoverMode: (SmartFailoverMode) -> Unit = {},
+    onSetSmartFailoverMaxAttempts: (Int) -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
     val keystoreReady = remember { KeystoreCryptoManager.isHardwareBackedAvailable() }
@@ -615,6 +621,55 @@ fun SecurityPrivacySubScreen(
                     style = MonoMetricStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        item {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+                Text(
+                    text = "Başarısız bağlantıda otomatik sunucu değiştir",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Varsayılan kapalıdır (OFF). Etkinleştirildiğinde yerel doğrulama skoru yüksek, karantinada olmayan ve engelli ülke dışındaki en fazla $smartFailoverMaxAttempts farklı aday denenir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SmartFailoverMode.entries) { mode ->
+                        FilterChip(
+                            selected = smartFailoverMode == mode,
+                            onClick = { onSetSmartFailoverMode(mode) },
+                            label = { Text(mode.labelTr) },
+                            modifier = Modifier.testTag("smart_failover_mode_${mode.name.lowercase()}")
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = smartFailoverMode.descTr,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (smartFailoverMode != SmartFailoverMode.OFF) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Maksimum farklı aday: $smartFailoverMaxAttempts",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf(3, 5, 7, 10)) { count ->
+                            FilterChip(
+                                selected = smartFailoverMaxAttempts == count,
+                                onClick = { onSetSmartFailoverMaxAttempts(count) },
+                                label = { Text("$count") },
+                                modifier = Modifier.testTag("smart_failover_max_$count")
+                            )
+                        }
+                    }
+                }
             }
         }
 

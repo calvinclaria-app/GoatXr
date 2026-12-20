@@ -509,6 +509,12 @@ abstract class GoatXrDatabase : RoomDatabase() {
                     )
                 )
             }
+            val proxMintSource = com.example.data.remote.ProxMintProvider.builtInApiSource()
+            if (proxMintSource.url.lowercase() !in existingUrls &&
+                existingSources.none { it.id == proxMintSource.id }
+            ) {
+                apiDao.upsert(proxMintSource)
+            }
         }
     }
 }

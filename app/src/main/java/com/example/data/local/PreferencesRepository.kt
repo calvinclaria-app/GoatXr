@@ -13,6 +13,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppRoutingMode
 import com.example.data.model.CityBackgroundMode
 import com.example.data.model.LauncherIconOption
+import com.example.data.model.SmartFailoverEngine
+import com.example.data.model.SmartFailoverMode
 import com.example.i18n.AppLanguage
 import com.example.ui.theme.GoatAccent
 import com.example.ui.theme.GoatCardColor
@@ -74,7 +76,10 @@ data class UserPreferencesSnapshot(
     val experimentalAppRoutingMode: AppRoutingMode = AppRoutingMode.INCLUDE_SELECTED,
     val hallOfFameNeutralLabels: Boolean = false,
     val hallOfFameShareNickname: String = "",
-    val fileCenterCloudAttachmentEnabled: Boolean = false
+    val fileCenterCloudAttachmentEnabled: Boolean = false,
+    // V16 Smart Auto Connection & Failover (auto-connect after failure requires explicit opt-in)
+    val smartFailoverMode: SmartFailoverMode = SmartFailoverMode.OFF,
+    val smartFailoverMaxAttempts: Int = SmartFailoverEngine.DEFAULT_MAX_ATTEMPTS
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -114,6 +119,8 @@ class PreferencesRepository(private val context: Context) {
         val HOF_NEUTRAL_LABELS = booleanPreferencesKey("hof_neutral_labels")
         val HOF_SHARE_NICKNAME = stringPreferencesKey("hof_share_nickname")
         val FILE_CENTER_CLOUD_ATTACH = booleanPreferencesKey("file_center_cloud_attach")
+        val SMART_FAILOVER_MODE = stringPreferencesKey("smart_failover_mode")
+        val SMART_FAILOVER_MAX_ATTEMPTS = intPreferencesKey("smart_failover_max_attempts")
     }
 
     val preferencesFlow: Flow<UserPreferencesSnapshot> = context.goatDataStore.data.map { prefs ->
@@ -179,7 +186,11 @@ class PreferencesRepository(private val context: Context) {
             experimentalAppRoutingMode = expRouting,
             hallOfFameNeutralLabels = prefs[Keys.HOF_NEUTRAL_LABELS] ?: false,
             hallOfFameShareNickname = prefs[Keys.HOF_SHARE_NICKNAME] ?: "",
-            fileCenterCloudAttachmentEnabled = prefs[Keys.FILE_CENTER_CLOUD_ATTACH] ?: false
+            fileCenterCloudAttachmentEnabled = prefs[Keys.FILE_CENTER_CLOUD_ATTACH] ?: false,
+            smartFailoverMode = SmartFailoverMode.fromStored(prefs[Keys.SMART_FAILOVER_MODE]),
+            smartFailoverMaxAttempts = SmartFailoverEngine.clampMaxAttempts(
+                prefs[Keys.SMART_FAILOVER_MAX_ATTEMPTS] ?: SmartFailoverEngine.DEFAULT_MAX_ATTEMPTS
+            )
         )
     }
 
@@ -305,5 +316,15 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setFileCenterCloudAttachmentEnabled(enabled: Boolean) {
         context.goatDataStore.edit { it[Keys.FILE_CENTER_CLOUD_ATTACH] = enabled }
+    }
+
+    suspend fun setSmartFailoverMode(mode: SmartFailoverMode) {
+        context.goatDataStore.edit { it[Keys.SMART_FAILOVER_MODE] = mode.name }
+    }
+
+    suspend fun setSmartFailoverMaxAttempts(maxAttempts: Int) {
+        context.goatDataStore.edit {
+            it[Keys.SMART_FAILOVER_MAX_ATTEMPTS] = SmartFailoverEngine.clampMaxAttempts(maxAttempts)
+        }
     }
 }

@@ -127,7 +127,14 @@ fun FreeProxyTab(
     quarantinedCount: Int = 0,
     onOpenQuarantine: () -> Unit = {},
     onOpenManualImport: () -> Unit = {},
-    onSelectBestVerified: () -> Unit = {}
+    onSelectBestVerified: () -> Unit = {},
+    proxMintQuery: com.example.data.remote.ProxMintQuery = com.example.data.remote.ProxMintQuery(),
+    proxMintResult: com.example.data.remote.ProxMintPageResult? = null,
+    isProxMintLoading: Boolean = false,
+    onProxMintQueryChange: (com.example.data.remote.ProxMintQuery) -> Unit = {},
+    onRefreshProxMint: (Boolean) -> Unit = {},
+    onImportProxMint: () -> Unit = {},
+    onTestProxMintImported: () -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
     val tokens = LocalGoatTokens.current
@@ -207,6 +214,28 @@ fun FreeProxyTab(
                     color = tokens.cardSecondaryContentColor
                 )
             }
+        }
+
+        item {
+            val proxMintProxies = proxies.filter { it.providerName == com.example.data.remote.ProxMintProvider.PROVIDER_NAME }
+            val validatedCount = proxMintProxies.count {
+                it.verificationStatus == VerificationStatus.HANDSHAKE_OK.name ||
+                    it.verificationStatus == VerificationStatus.TUNNEL_VERIFIED.name
+            }
+            val failedCount = proxMintProxies.count {
+                it.verificationStatus == VerificationStatus.UNAVAILABLE.name
+            }
+            com.example.ui.components.ProxMintProviderCard(
+                query = proxMintQuery,
+                lastResult = proxMintResult,
+                isLoading = isProxMintLoading,
+                validatedCount = validatedCount,
+                failedCount = failedCount,
+                onQueryChange = onProxMintQueryChange,
+                onRefresh = onRefreshProxMint,
+                onImportCurrent = onImportProxMint,
+                onTestImported = onTestProxMintImported
+            )
         }
 
         item {

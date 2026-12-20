@@ -167,6 +167,17 @@ class GoatXrViewModel @JvmOverloads constructor(
         sourceStatus = IpLocationSourceStatus.DISCONNECTED
     )
 
+    // V16 ProxMint Free Proxy Data Engine & Smart Failover state
+    private val proxMintProvider = com.example.data.remote.ProxMintProvider()
+    private val _proxMintQuery = MutableStateFlow(com.example.data.remote.ProxMintQuery())
+    val proxMintQuery: StateFlow<com.example.data.remote.ProxMintQuery> = _proxMintQuery.asStateFlow()
+    private val _proxMintResult = MutableStateFlow<com.example.data.remote.ProxMintPageResult?>(null)
+    val proxMintResult: StateFlow<com.example.data.remote.ProxMintPageResult?> = _proxMintResult.asStateFlow()
+    private val _isProxMintLoading = MutableStateFlow(false)
+    val isProxMintLoading: StateFlow<Boolean> = _isProxMintLoading.asStateFlow()
+    private val _smartFailoverState = MutableStateFlow(com.example.data.model.SmartFailoverState())
+    val smartFailoverState: StateFlow<com.example.data.model.SmartFailoverState> = _smartFailoverState.asStateFlow()
+
     val allProxies: StateFlow<List<ProxyProfileEntity>> = db.proxyProfileDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -2387,6 +2398,86 @@ class GoatXrViewModel @JvmOverloads constructor(
                 prev.copy(experimentalModeEnabled = false, lastUpdatedAtMs = System.currentTimeMillis())
             )
             GoatXrVpnService.rebuildRoutingIfConnected(app)
+        }
+    }
+
+    // --- V16 ProxMint Data Engine & Smart Failover Actions ---
+    fun updateProxMintQuery(query: com.example.data.remote.ProxMintQuery) {
+        _proxMintQuery.value = query.normalized()
+        refreshProxMint(forceRefresh = false)
+    }
+
+    fun refreshProxMint(forceRefresh: Boolean = true) {
+        if (_isProxMintLoading.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isProxMintLoading.value = true
+            try {
+                val blocked = (geoDecision.value as? GeoPolicyDecision.Allowed)?.policy?.blockedExitCountries
+                    ?: GeoPolicyConfig.DEFAULT_BLOCKED_EXIT
+                val result = proxMintProvider.fetchProxies(
+                    query = _proxMintQuery.value,
+                    forceRefresh = forceRefresh,
+                    blockedExitCountries = blocked
+                )
+                _proxMintResult.value = result
+                val msg = if (result.error != null) {
+                    result.error
+                } else {
+                    "ProxMint: ${result.proxies.size} proxy alındı (toplam ${result.total}${if (result.fromCache) ", önbellek" else ""})"
+                }
+                _statusBanner.value = msg
+            } finally {
+                _isProxMintLoading.value = false
+            }
+        }
+    }
+
+    fun importProxMintCurrentPage() {
+        val result = _proxMintResult.value ?: return
+        if (result.proxies.isEmpty()) {
+            _statusBanner.value = "İçe aktarılacak ProxMint kaydı yok."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val existingKeys = db.proxyProfileDao().getAllOnce()
+                .map { "${it.protocol.uppercase()}:${it.host.trim().lowercase()}:${it.port}" }
+                .toSet()
+            val toInsert = result.proxies.filterNot {
+                "${it.protocol.uppercase()}:${it.host.trim().lowercase()}:${it.port}" in existingKeys
+            }
+            if (toInsert.isNotEmpty()) {
+                db.proxyProfileDao().upsertAll(toInsert)
+            }
+            _statusBanner.value = "ProxMint: ${toInsert.size} yeni proxy içe aktarıldı (${result.proxies.size - toInsert.size} yineleme atlandı)."
+        }
+    }
+
+    fun testProxMintImported() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val targets = db.proxyProfileDao().getAllOnce()
+                .filter { it.providerName == com.example.data.remote.ProxMintProvider.PROVIDER_NAME }
+                .take(10)
+            if (targets.isEmpty()) {
+                _statusBanner.value = "Test edilecek içe aktarılmış ProxMint kaydı bulunamadı."
+                return@launch
+            }
+            _statusBanner.value = "ProxMint: ${targets.size} proxy yerel olarak doğrulanıyor..."
+            targets.forEach { testProxy(it) }
+        }
+    }
+
+    fun setSmartFailoverMode(mode: com.example.data.model.SmartFailoverMode) {
+        viewModelScope.launch {
+            prefsRepo.setSmartFailoverMode(mode)
+            _smartFailoverState.value = _smartFailoverState.value.copy(mode = mode)
+        }
+    }
+
+    fun setSmartFailoverMaxAttempts(maxAttempts: Int) {
+        val clamped = com.example.data.model.SmartFailoverEngine.clampMaxAttempts(maxAttempts)
+        viewModelScope.launch {
+            prefsRepo.setSmartFailoverMaxAttempts(clamped)
+            _smartFailoverState.value = _smartFailoverState.value.copy(maxAttempts = clamped)
         }
     }
 }

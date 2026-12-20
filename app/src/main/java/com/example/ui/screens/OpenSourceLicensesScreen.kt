@@ -68,7 +68,8 @@ object OpenSourceRegistry {
         ThirdPartyLibraryNotice("Apache Commons Net", "Apache-2.0", "FTP and strict-TLS FTPS file transfer client"),
         ThirdPartyLibraryNotice("MariaDB Connector/J", "LGPL-2.1", "MySQL and MariaDB JDBC connectivity"),
         ThirdPartyLibraryNotice("PostgreSQL JDBC Driver", "BSD-2-Clause", "PostgreSQL database connectivity"),
-        ThirdPartyLibraryNotice("MongoDB Java Driver (Sync)", "Apache-2.0", "MongoDB collection and document operations")
+        ThirdPartyLibraryNotice("MongoDB Java Driver (Sync)", "Apache-2.0", "MongoDB collection and document operations"),
+        ThirdPartyLibraryNotice("ProxMint Free Proxy Data", "CC BY 4.0", "Independent public proxy directory — https://proxmint.com/free-proxies#api (no security/privacy guarantee)")
     )
 }
 
@@ -178,9 +179,9 @@ fun OpenSourceLicensesScreen() {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (isTr) {
-                        "V8.1 Sürüm Notları: P0 VpnService.protect() ve TUN yaşam döngüsü düzeltmesi, Bağlantı Laboratuvarı canlı tanılama & IPv4/IPv6 testleri, Backend & Eşitleme Denetimi, SAF Dosya Merkezi, Onur Tablosu (Hall of Fame) ve Deneysel App Convert Laboratuvarı eklendi."
+                        "V16 Sürüm Notları: ProxMint veri motoru (CC BY 4.0), Akıllı Yeniden Deneme & Yedek Sunucu Motoru, Çekirdek Yetenek Kayıt Defteri, Goat Host Mode (kimlik doğrulamalı yerel proxy), Gelişmiş Ping Laboratuvarı ve Goat Gaming Mesh eklendi. V8.1 özellikleri (VpnService.protect, Bağlantı Laboratuvarı, SAF Dosya Merkezi, Onur Tablosu) korundu."
                     } else {
-                        "V8.1 Release Notes: Added P0 VpnService.protect() & TUN lifecycle fix, Connection Lab live snapshot & IPv4/IPv6 checks, Backend & Sync Status audit, SAF File Center, Hall of Fame verified uptime badges & share cards, and Experimental App Convert Lab."
+                        "V16 Release Notes: Added ProxMint data engine (CC BY 4.0), Smart Failover Engine, Core Capability Registry, Goat Host Mode (authenticated local proxy), Advanced Ping Laboratory, and Goat Gaming Mesh while preserving all V8.1–V15 features."
                     },
                     style = MaterialTheme.typography.bodySmall
                 )
