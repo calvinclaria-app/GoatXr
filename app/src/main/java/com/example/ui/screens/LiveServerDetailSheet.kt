@@ -248,10 +248,11 @@ fun LiveServerDetailDialog(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (entry.protocol.isLegacyUnsafe) {
-                                strings.detailPptpDisabled
-                            } else {
-                                String.format(strings.detailVpnNativeNotice, entry.protocol.displayName)
+                            text = when {
+                                entry.isPolicyBlocked ->
+                                    com.example.data.remote.GoatXrPolicyConstants.BLOCKED_EXIT_PROFILE_MESSAGE_TR
+                                entry.protocol.isLegacyUnsafe -> strings.detailPptpDisabled
+                                else -> String.format(strings.detailVpnNativeNotice, entry.protocol.displayName)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = AmberWarn
@@ -299,7 +300,13 @@ fun LiveServerDetailDialog(
                     ) {
                         Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (entry.isEngineConnectable) strings.btnConnect else strings.detailEngineNa)
+                        Text(
+                            when {
+                                entry.isPolicyBlocked -> "Engelli"
+                                entry.isEngineConnectable -> strings.btnConnect
+                                else -> strings.detailEngineNa
+                            }
+                        )
                     }
                 }
             }

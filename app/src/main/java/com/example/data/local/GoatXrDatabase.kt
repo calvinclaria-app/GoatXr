@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
         FileUploadMetadataEntity::class,
         UserConsentStateEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class GoatXrDatabase : RoomDatabase() {
@@ -376,13 +376,29 @@ abstract class GoatXrDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN healthStatus TEXT NOT NULL DEFAULT 'UNTESTED'")
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN isQuarantined INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN quarantineCategory TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN quarantineReason TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN failureCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN lastFailureAt INTEGER")
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN lastSuccessAt INTEGER")
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN tcpLatencyMs INTEGER")
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN handshakeDurationMs INTEGER")
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN tunnelEstablishMs INTEGER")
+                db.execSQL("ALTER TABLE proxy_profiles ADD COLUMN endToEndResponseMs INTEGER")
+            }
+        }
+
         private fun buildDatabase(appContext: Context): GoatXrDatabase {
             return Room.databaseBuilder(
                 appContext,
                 GoatXrDatabase::class.java,
                 "goatxr_local.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

@@ -139,11 +139,11 @@ enum class ConnectionErrorCategory(
     fun localizedExplanation(language: AppLanguage, detail: String = "", isExitRestriction: Boolean = false): String {
         val (tr, en) = when (this) {
             COUNTRY_ACCESS_RESTRICTION -> if (isExitRestriction) {
-                "Seçilen çıkış ülkesi (DE, FR, BE, PL, RU veya yönetici kısıtı) ürün politikası gereği engellenmiştir. Başka bir konum seçin." to
-                    "The selected exit country (DE, FR, BE, PL, RU, or admin policy) is restricted. Choose another server location."
+                com.example.data.remote.GoatXrPolicyConstants.BLOCKED_EXIT_PROFILE_MESSAGE_TR to
+                    "This server's exit country is unavailable due to the current connection policy."
             } else {
-                "Bulunduğunuz ülke IP politikası nedeniyle hizmet erişimine kısıtlıdır (DE, FR, BE, PL, RU). İtiraz gönderebilirsiniz." to
-                    "Your current region is restricted by IP access policy (DE, FR, BE, PL, RU). You can submit an appeal if detected in error."
+                com.example.data.remote.GoatXrPolicyConstants.RESTRICTED_REGION_BANNER_TR to
+                    "Your current region is restricted by IP access policy. Connection services are unavailable in this region."
             }
             PROXY_UNAVAILABLE ->
                 "Uzak proxy sunucusuna şu anda ulaşılamıyor. Başka bir sunucu seçin veya sağlayıcı listesini yenileyin." to
@@ -297,6 +297,31 @@ object DiagnosticRedactor {
         clean = bearerRegex.replace(clean) { m -> "${m.groupValues[1]} [REDACTED_TOKEN]" }
         clean = kvSecretRegex.replace(clean) { m -> "${m.groupValues[1]}=[REDACTED]" }
         return clean
+    }
+
+    fun buildTechnicalReport(
+        state: String,
+        errorCategory: ConnectionErrorCategory?,
+        serverHost: String,
+        serverPort: Int,
+        protocol: String,
+        countryCode: String,
+        exitVerified: Boolean,
+        detail: String
+    ): String {
+        val safeCountry = countryCode.takeIf { it.isNotBlank() } ?: "UN"
+        val safeDetail = redact(detail).ifBlank { "none" }
+        val code = errorCategory?.v8DiagnosticCode ?: "NONE"
+        val endpoint = if (serverHost.isNotBlank()) "$serverHost:$serverPort" else "none"
+        return buildString {
+            appendLine("state=$state")
+            appendLine("error_code=$code")
+            appendLine("protocol=${protocol.ifBlank { "UNKNOWN" }}")
+            appendLine("endpoint=$endpoint")
+            appendLine("country=$safeCountry (verified=$exitVerified)")
+            appendLine("detail=$safeDetail")
+            appendLine("tls_verification=STRICT_ENABLED")
+        }.trimEnd()
     }
 }
 

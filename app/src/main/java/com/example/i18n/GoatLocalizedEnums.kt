@@ -65,11 +65,18 @@ fun LatencyTier.localized(strings: GoatStrings): String = if (isTr(strings)) {
 
 fun ConnectionState.localized(strings: GoatStrings): String = when (this) {
     ConnectionState.DISCONNECTED -> strings.stateDisconnected
+    ConnectionState.SCANNING -> if (isTr(strings)) "Taranıyor" else "Scanning"
+    ConnectionState.SERVER_SELECTED -> if (isTr(strings)) "Sunucu Seçildi" else "Server Selected"
     ConnectionState.CONNECTING -> strings.stateConnecting
+    ConnectionState.AUTHENTICATING -> if (isTr(strings)) "Kimlik Doğrulanıyor" else "Authenticating"
+    ConnectionState.HANDSHAKE_VERIFICATION -> if (isTr(strings)) "El Sıkışma Doğrulaması" else "Handshake Verification"
     ConnectionState.CONNECTED -> strings.stateConnected
     ConnectionState.RECONNECTING -> strings.stateReconnecting
     ConnectionState.DISCONNECTING -> strings.stateDisconnecting
-    ConnectionState.CONNECTION_ERROR -> strings.stateError
+    ConnectionState.CONNECTION_FAILED,
+    ConnectionState.CONNECTION_ERROR -> if (isTr(strings)) "Bağlantı Başarısız" else "Connection Failed"
+    ConnectionState.REGION_RESTRICTED -> if (isTr(strings)) "Yasaklı Bölge" else "Region Restricted"
+    ConnectionState.PROFILE_BLOCKED -> if (isTr(strings)) "Profil Engelli" else "Profile Blocked"
 }
 
 fun ServerSourceType.localized(strings: GoatStrings): String = if (isTr(strings)) {
@@ -255,6 +262,7 @@ fun SettingsSubRoute.localizedTitle(strings: GoatStrings): String = when (this) 
     SettingsSubRoute.SECURITY -> strings.setRouteSecurityTitle
     SettingsSubRoute.ADMIN -> strings.setRouteAdminTitle
     SettingsSubRoute.ABOUT -> strings.setRouteAboutTitle
+    SettingsSubRoute.ROADMAP_V122 -> if (isTr(strings)) "V12.2 Yol Haritası" else "V12.2 Roadmap"
     SettingsSubRoute.OPEN_SOURCE -> strings.setRouteOpenSourceTitle
 }
 
@@ -278,5 +286,6 @@ fun SettingsSubRoute.localizedSubtitle(strings: GoatStrings): String = when (thi
     SettingsSubRoute.SECURITY -> strings.setRouteSecuritySub
     SettingsSubRoute.ADMIN -> strings.setRouteAdminSub
     SettingsSubRoute.ABOUT -> strings.setRouteAboutSub
+    SettingsSubRoute.ROADMAP_V122 -> if (isTr(strings)) "Planlanan modüller ve özellik bayrakları (aktif değil)" else "Planned modules and feature flags (not operational)"
     SettingsSubRoute.OPEN_SOURCE -> strings.setRouteOpenSourceSub
 }

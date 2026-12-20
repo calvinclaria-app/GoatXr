@@ -22,14 +22,20 @@ import java.util.concurrent.TimeUnit
 
 data class GeoPolicyConfig(
     val blockedAccessCountries: List<String> = DEFAULT_BLOCKED_ACCESS,
-    val blockedExitCountries: List<String> = emptyList(),
+    val blockedExitCountries: List<String> = DEFAULT_BLOCKED_EXIT,
     val platformFeeBps: Int = 1000,
     val stripeConfigured: Boolean = false,
     val paypalConfigured: Boolean = false,
-    val policySource: String = "Backend Default Seed"
+    val policySource: String = "Central Default Policy"
 ) {
+    fun toAuditSummary(): String {
+        return "source=$policySource, blockedAccess=${blockedAccessCountries.joinToString(",")}, " +
+            "blockedExit=${blockedExitCountries.joinToString(",")}"
+    }
+
     companion object {
         val DEFAULT_BLOCKED_ACCESS = listOf("DE", "FR", "BE", "PL", "RU")
+        val DEFAULT_BLOCKED_EXIT = listOf("DE")
     }
 }
 
@@ -86,7 +92,7 @@ class GeoAccessService(private val context: Context) {
                         } ?: GeoPolicyConfig.DEFAULT_BLOCKED_ACCESS,
                         blockedExitCountries = json.optJSONArray("blocked_exit_countries")?.let { arr ->
                             (0 until arr.length()).map { arr.optString(it).uppercase() }.filter { it.length == 2 }
-                        } ?: emptyList(),
+                        }?.ifEmpty { GeoPolicyConfig.DEFAULT_BLOCKED_EXIT } ?: GeoPolicyConfig.DEFAULT_BLOCKED_EXIT,
                         platformFeeBps = json.optInt("platformFeeBps", 1000),
                         stripeConfigured = json.optBoolean("stripeConfigured", false),
                         paypalConfigured = json.optBoolean("paypalConfigured", false),
@@ -114,7 +120,8 @@ class GeoAccessService(private val context: Context) {
             val blockedExit = (doc.get("blockedExitCountries") as? List<String>)
                 ?.map { it.trim().uppercase() }
                 ?.filter { it.length == 2 }
-                ?: emptyList()
+                ?.ifEmpty { GeoPolicyConfig.DEFAULT_BLOCKED_EXIT }
+                ?: GeoPolicyConfig.DEFAULT_BLOCKED_EXIT
             return@withContext GeoPolicyConfig(
                 blockedAccessCountries = blockedAccess,
                 blockedExitCountries = blockedExit,
@@ -299,10 +306,58 @@ class GeoAccessService(private val context: Context) {
     }
 
     companion object {
-        fun isCountryBlocked(countryCode: String?, blockedList: List<String>): Boolean {
+        fun isValidIso2Country(countryCode: String?): Boolean {
             val norm = countryCode?.trim()?.uppercase() ?: return false
-            if (norm.length != 2 || norm == "UN" || norm == "XX") return false
+            return norm.length == 2 && norm.all { it in 'A'..'Z' } && norm != "UN" && norm != "XX"
+        }
+
+        fun isCountryBlocked(countryCode: String?, blockedList: List<String>): Boolean {
+            if (!isValidIso2Country(countryCode)) return false
+            val norm = countryCode!!.trim().uppercase()
             return blockedList.any { it.equals(norm, ignoreCase = true) }
+        }
+
+        /**
+         * Pure auditable region evaluation: network-verified country code determines restriction.
+         * Device locale/timezone signals are strictly secondary discrepancy indicators and NEVER
+         * produce a confirmed Blocked decision on their own.
+         */
+        fun evaluateAccessDecision(
+            networkCountryCode: String?,
+            networkCountryName: String?,
+            publicIp: String,
+            secondaryLocaleCountry: String,
+            policy: GeoPolicyConfig = GeoPolicyConfig()
+        ): GeoPolicyDecision {
+            if (!isValidIso2Country(networkCountryCode)) {
+                return GeoPolicyDecision.VerificationError(
+                    reason = "Verified network country unavailable (device locale/timezone alone cannot confirm restriction).",
+                    policy = policy
+                )
+            }
+            val iso = networkCountryCode!!.trim().uppercase()
+            val name = networkCountryName?.trim()?.ifBlank { iso } ?: iso
+            return if (isCountryBlocked(iso, policy.blockedAccessCountries)) {
+                GeoPolicyDecision.Blocked(
+                    detectedCountryCode = iso,
+                    detectedCountryName = name,
+                    publicIp = publicIp,
+                    policy = policy
+                )
+            } else {
+                val sec = secondaryLocaleCountry.trim().uppercase()
+                val mismatch = isValidIso2Country(sec) &&
+                    sec != iso &&
+                    isCountryBlocked(sec, policy.blockedAccessCountries)
+                GeoPolicyDecision.Allowed(
+                    detectedCountryCode = iso,
+                    detectedCountryName = name,
+                    publicIp = publicIp,
+                    localeCountrySignal = sec,
+                    localeMismatchWarning = mismatch,
+                    policy = policy
+                )
+            }
         }
 
         @Suppress("DEPRECATION")

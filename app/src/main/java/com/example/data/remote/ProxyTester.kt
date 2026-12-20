@@ -34,7 +34,11 @@ data class ProxyProbeResult(
         VerificationStatus.UNAVAILABLE -> NetworkStatus.CONNECTION_FAILED
         VerificationStatus.UNCHECKED -> NetworkStatus.UNKNOWN
     },
-    val errorCategory: ConnectionErrorCategory? = null
+    val errorCategory: ConnectionErrorCategory? = null,
+    val tcpLatencyMs: Int? = null,
+    val handshakeDurationMs: Int? = null,
+    val tunnelEstablishMs: Int? = null,
+    val endToEndResponseMs: Int? = null
 )
 
 /**
@@ -95,7 +99,8 @@ object ProxyTester {
                         status = VerificationStatus.PORT_REACHABLE,
                         latencyMs = tcpLatency,
                         detail = "TCP reachable ($tcpLatency ms)",
-                        networkStatus = NetworkStatus.TCP_REACHABLE
+                        networkStatus = NetworkStatus.TCP_REACHABLE,
+                        tcpLatencyMs = tcpLatency
                     )
                 }
                 if (result.errorCategory == null || !result.errorCategory.retryable || attempt == totalAttempts - 1) {
@@ -266,6 +271,7 @@ object ProxyTester {
         password: String,
         tcpLatency: Int
     ): ProxyProbeResult {
+        val handshakeStart = System.currentTimeMillis()
         val out = socket.getOutputStream()
         val input = socket.getInputStream()
 
@@ -367,6 +373,7 @@ object ProxyTester {
             )
         }
         val rep = respHead[1].toInt() and 0xFF
+        val handshakeMs = (System.currentTimeMillis() - handshakeStart).toInt().coerceAtLeast(1)
         return if (rep == 0x00) {
             when (respHead[3].toInt() and 0xFF) {
                 0x01 -> readExact(input, ByteArray(6))
@@ -376,23 +383,30 @@ object ProxyTester {
                 }
                 0x04 -> readExact(input, ByteArray(18))
             }
+            val e2eStart = System.currentTimeMillis()
             out.write("GET / HTTP/1.1\r\nHost: api.ipify.org\r\nConnection: close\r\n\r\n".toByteArray())
             out.flush()
             val reader = BufferedReader(InputStreamReader(input))
             val statusLine = reader.readLine().orEmpty()
+            val e2eMs = (System.currentTimeMillis() - e2eStart).toInt().coerceAtLeast(1)
             if (statusLine.contains("200")) {
                 ProxyProbeResult(
                     VerificationStatus.TUNNEL_VERIFIED,
                     tcpLatency,
-                    "SOCKS5 tunnel verified ($tcpLatency ms)",
-                    NetworkStatus.ONLINE
+                    "SOCKS5 tunnel verified (TCP ${tcpLatency}ms, HS ${handshakeMs}ms, E2E ${e2eMs}ms)",
+                    NetworkStatus.ONLINE,
+                    tcpLatencyMs = tcpLatency,
+                    handshakeDurationMs = handshakeMs,
+                    endToEndResponseMs = e2eMs
                 )
             } else {
                 ProxyProbeResult(
                     if (authVerified) VerificationStatus.AUTH_OK else VerificationStatus.HANDSHAKE_OK,
                     tcpLatency,
-                    "SOCKS5 CONNECT succeeded ($tcpLatency ms)",
-                    NetworkStatus.ONLINE
+                    "SOCKS5 CONNECT succeeded (TCP ${tcpLatency}ms, HS ${handshakeMs}ms)",
+                    NetworkStatus.ONLINE,
+                    tcpLatencyMs = tcpLatency,
+                    handshakeDurationMs = handshakeMs
                 )
             }
         } else {
@@ -401,12 +415,15 @@ object ProxyTester {
                 tcpLatency,
                 "SOCKS5 handshake OK, CONNECT refused (code $rep)",
                 NetworkStatus.TCP_REACHABLE,
-                errorCategory = ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE
+                errorCategory = ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE,
+                tcpLatencyMs = tcpLatency,
+                handshakeDurationMs = handshakeMs
             )
         }
     }
 
     private fun probeSocks4(socket: Socket, userId: String, tcpLatency: Int): ProxyProbeResult {
+        val handshakeStart = System.currentTimeMillis()
         val out = socket.getOutputStream()
         val input = socket.getInputStream()
         val uidBytes = userId.toByteArray(StandardCharsets.US_ASCII)
@@ -435,15 +452,19 @@ object ProxyTester {
                 tcpLatency,
                 "Port open, non-SOCKS4 response",
                 NetworkStatus.TCP_REACHABLE,
-                errorCategory = ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE
+                errorCategory = ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE,
+                tcpLatencyMs = tcpLatency
             )
         }
+        val handshakeMs = (System.currentTimeMillis() - handshakeStart).toInt().coerceAtLeast(1)
         return if (resp[1] == 0x5A.toByte()) {
             ProxyProbeResult(
                 VerificationStatus.HANDSHAKE_OK,
                 tcpLatency,
-                "SOCKS4 CONNECT granted ($tcpLatency ms)",
-                NetworkStatus.ONLINE
+                "SOCKS4 CONNECT granted (TCP ${tcpLatency}ms, HS ${handshakeMs}ms)",
+                NetworkStatus.ONLINE,
+                tcpLatencyMs = tcpLatency,
+                handshakeDurationMs = handshakeMs
             )
         } else {
             ProxyProbeResult(
@@ -451,7 +472,9 @@ object ProxyTester {
                 null,
                 "SOCKS4 request rejected (${resp[1].toInt() and 0xFF})",
                 NetworkStatus.CONNECTION_FAILED,
-                errorCategory = ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE
+                errorCategory = ConnectionErrorCategory.SOCKS_HANDSHAKE_FAILURE,
+                tcpLatencyMs = tcpLatency,
+                handshakeDurationMs = handshakeMs
             )
         }
     }
@@ -464,6 +487,7 @@ object ProxyTester {
         isTls: Boolean,
         host: String
     ): ProxyProbeResult {
+        val handshakeStart = System.currentTimeMillis()
         val activeSocket: Socket = if (isTls) {
             val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
             val ssl = sslFactory.createSocket(rawSocket, host, rawSocket.port, true) as SSLSocket
@@ -475,7 +499,8 @@ object ProxyTester {
                     null,
                     "TLS certificate hostname mismatch",
                     NetworkStatus.CONNECTION_FAILED,
-                    errorCategory = ConnectionErrorCategory.TLS_CERTIFICATE_FAILURE
+                    errorCategory = ConnectionErrorCategory.TLS_CERTIFICATE_FAILURE,
+                    tcpLatencyMs = tcpLatency
                 )
             }
             ssl
@@ -502,8 +527,10 @@ object ProxyTester {
                 tcpLatency,
                 "No HTTP CONNECT proxy response",
                 NetworkStatus.TCP_REACHABLE,
-                errorCategory = ConnectionErrorCategory.HTTP_CONNECT_FAILURE
+                errorCategory = ConnectionErrorCategory.HTTP_CONNECT_FAILURE,
+                tcpLatencyMs = tcpLatency
             )
+        val handshakeMs = (System.currentTimeMillis() - handshakeStart).toInt().coerceAtLeast(1)
 
         return when {
             statusLine.contains(" 200") -> {
@@ -511,8 +538,10 @@ object ProxyTester {
                 ProxyProbeResult(
                     status,
                     tcpLatency,
-                    "${if (isTls) "HTTPS TLS" else "HTTP"} CONNECT 200 OK ($tcpLatency ms)",
-                    NetworkStatus.ONLINE
+                    "${if (isTls) "HTTPS TLS" else "HTTP"} CONNECT 200 OK (TCP ${tcpLatency}ms, HS ${handshakeMs}ms)",
+                    NetworkStatus.ONLINE,
+                    tcpLatencyMs = tcpLatency,
+                    handshakeDurationMs = handshakeMs
                 )
             }
             statusLine.contains("407") -> {
@@ -521,7 +550,9 @@ object ProxyTester {
                     tcpLatency,
                     "Proxy requires authentication (HTTP 407)",
                     NetworkStatus.TCP_REACHABLE,
-                    errorCategory = ConnectionErrorCategory.AUTHENTICATION_FAILURE
+                    errorCategory = ConnectionErrorCategory.AUTHENTICATION_FAILURE,
+                    tcpLatencyMs = tcpLatency,
+                    handshakeDurationMs = handshakeMs
                 )
             }
             else -> {
@@ -530,7 +561,9 @@ object ProxyTester {
                     tcpLatency,
                     "HTTP CONNECT responded: $statusLine",
                     NetworkStatus.TCP_REACHABLE,
-                    errorCategory = ConnectionErrorCategory.HTTP_CONNECT_FAILURE
+                    errorCategory = ConnectionErrorCategory.HTTP_CONNECT_FAILURE,
+                    tcpLatencyMs = tcpLatency,
+                    handshakeDurationMs = handshakeMs
                 )
             }
         }

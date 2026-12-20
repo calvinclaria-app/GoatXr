@@ -32,10 +32,16 @@ interface ProxyProfileDao {
     @Query("DELETE FROM proxy_profiles WHERE sourceType = :sourceType AND favorite = 0")
     suspend fun clearNonFavoriteBySource(sourceType: String)
 
-    @Query("DELETE FROM proxy_profiles WHERE sourceType = 'FREE_PROXY_API' AND sourceUrl = :sourceUrl AND favorite = 0")
+    @Query("SELECT * FROM proxy_profiles WHERE isQuarantined = 1 ORDER BY lastFailureAt DESC, lastTestedAt DESC")
+    fun observeQuarantined(): Flow<List<ProxyProfileEntity>>
+
+    @Query("SELECT * FROM proxy_profiles WHERE isQuarantined = 1")
+    suspend fun getQuarantinedOnce(): List<ProxyProfileEntity>
+
+    @Query("DELETE FROM proxy_profiles WHERE sourceType = 'FREE_PROXY_API' AND sourceUrl = :sourceUrl AND favorite = 0 AND isQuarantined = 0")
     suspend fun clearNonFavoriteBySourceUrl(sourceUrl: String)
 
-    @Query("DELETE FROM proxy_profiles WHERE sourceType = 'FREE_PROXY_API'")
+    @Query("DELETE FROM proxy_profiles WHERE sourceType = 'FREE_PROXY_API' AND isQuarantined = 0")
     suspend fun clearFreeProxyCache()
 }
 

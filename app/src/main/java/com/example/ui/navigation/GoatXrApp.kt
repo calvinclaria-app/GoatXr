@@ -12,11 +12,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Home
@@ -61,10 +66,12 @@ import com.example.data.model.ConnectionState
 import com.example.data.model.DiagnosticRecoveryAction
 import com.example.data.remote.GeoPolicyConfig
 import com.example.data.remote.GeoPolicyDecision
+import com.example.data.remote.GoatXrPolicyConstants
 import com.example.data.remote.PaymentCheckoutResult
+import com.example.i18n.AppLanguage
 import com.example.i18n.LocalGoatStrings
-import com.example.ui.components.GeoAccessGateScreen
 import com.example.ui.components.GoatXrBackdrop
+import com.example.ui.components.RestrictedRegionBanner
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DatabaseCenterScreen
 import com.example.ui.screens.LocationsScreen
@@ -125,6 +132,8 @@ fun GoatXrApp(
     val communityFavorites by viewModel.communityFavoriteIds.collectAsStateWithLifecycle()
     val testingIds by viewModel.testingIds.collectAsStateWithLifecycle()
     val pingingIds by viewModel.pingingIds.collectAsStateWithLifecycle()
+    val loadingSourceIds by viewModel.loadingSourceIds.collectAsStateWithLifecycle()
+    val sourceFetchStates by viewModel.sourceFetchStates.collectAsStateWithLifecycle()
     val lastMonitorRunAt by viewModel.lastMonitorRunAt.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
@@ -339,26 +348,13 @@ fun GoatXrApp(
     }
 
     GoatXrBackdrop {
-        // Hard Regional Access Enforcement Gate
-        if (geoDecision is GeoPolicyDecision.Blocked || geoDecision is GeoPolicyDecision.VerificationError) {
-            GeoAccessGateScreen(
-                decision = geoDecision,
-                currentLanguage = prefs.language,
-                isBusy = isBusy,
-                onRetry = { viewModel.refreshGeoPolicy() },
-                onSubmitAppeal = { note -> viewModel.submitGeoAppeal(note) },
-                onSelectLanguage = { viewModel.setLanguage(it) }
-            )
-            return@GoatXrBackdrop
-        }
-
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
             val compactBottomNav = maxWidth < 460.dp
 
             Scaffold(
                 containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets.navigationBars,
+                contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
                     if (!useRail) {
@@ -398,7 +394,8 @@ fun GoatXrApp(
                 ) {
                     if (useRail) {
                         NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            windowInsets = WindowInsets(0, 0, 0, 0)
                         ) {
                             MainDestination.entries.forEach { dest ->
                                 val label = destinationLabel(dest)
@@ -423,7 +420,16 @@ fun GoatXrApp(
                         }
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        RestrictedRegionBanner(
+                            decision = geoDecision,
+                            language = prefs.language,
+                            isSignedIn = currentUser != null,
+                            isBusy = isBusy,
+                            onRetry = { viewModel.refreshGeoPolicy() },
+                            onConfirmLogout = { viewModel.signOut(context) }
+                        )
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         when (currentTab) {
                             MainDestination.HOME -> DashboardScreen(
                                 telemetry = telemetry,
@@ -434,10 +440,28 @@ fun GoatXrApp(
                                 selectedVpn = selectedVpn,
                                 recentHistory = connectionHistory,
                                 onToggleConnect = {
-                                    when (telemetry.state) {
-                                        ConnectionState.CONNECTED,
-                                        ConnectionState.CONNECTING,
-                                        ConnectionState.RECONNECTING -> viewModel.disconnect(context)
+                                    when {
+                                        telemetry.state == ConnectionState.CONNECTED ||
+                                            telemetry.state.isInProgress -> viewModel.disconnect(context)
+                                        geoDecision is GeoPolicyDecision.Blocked -> {
+                                            viewModel.showMessage(
+                                                if (prefs.language == AppLanguage.TR) {
+                                                    GoatXrPolicyConstants.RESTRICTED_REGION_BANNER_TR
+                                                } else {
+                                                    strings.geoBlockedTitle
+                                                }
+                                            )
+                                        }
+                                        prefs.activeProfileId.isNullOrBlank() -> {
+                                            viewModel.showMessage(
+                                                if (prefs.language == AppLanguage.TR) {
+                                                    GoatXrPolicyConstants.NO_SERVER_SELECTED_MESSAGE_TR
+                                                } else {
+                                                    strings.msgSelectProfileFirst
+                                                }
+                                            )
+                                            currentTab = MainDestination.PROXY
+                                        }
                                         else -> launchWithVpnPermission { viewModel.connectSelected(context) }
                                     }
                                 },
@@ -488,6 +512,10 @@ fun GoatXrApp(
                                             viewModel.refreshGeoPolicy()
                                         DiagnosticRecoveryAction.NONE -> Unit
                                     }
+                                },
+                                onReturnHomeFromFailure = {
+                                    viewModel.clearFailureToHome()
+                                    currentTab = MainDestination.HOME
                                 }
                             )
 
@@ -581,12 +609,26 @@ fun GoatXrApp(
                                 currentUser = currentUser,
                                 testingIds = testingIds,
                                 pingingIds = pingingIds,
+                                loadingSourceIds = loadingSourceIds,
+                                sourceFetchStates = sourceFetchStates,
+                                blockedExitCountries = currentPolicy.blockedExitCountries,
                                 isBusy = isBusy,
+                                onTabSelected = { proxyHubTab = it },
                                 onConnectProxy = { proxy ->
-                                    launchWithVpnPermission {
-                                        viewModel.connectProfileDirectly(context, proxy.id, "PROXY")
+                                    if (geoDecision is GeoPolicyDecision.Blocked) {
+                                        viewModel.showMessage(
+                                            if (prefs.language == AppLanguage.TR) {
+                                                GoatXrPolicyConstants.RESTRICTED_REGION_BANNER_TR
+                                            } else {
+                                                strings.geoBlockedTitle
+                                            }
+                                        )
+                                    } else {
+                                        launchWithVpnPermission {
+                                            viewModel.connectProfileDirectly(context, proxy.id, "PROXY")
+                                        }
+                                        currentTab = MainDestination.HOME
                                     }
-                                    currentTab = MainDestination.HOME
                                 },
                                 onTestProxy = { viewModel.testProxy(it) },
                                 onStartAutoPing = viewModel::startProxyAutoPing,
@@ -624,7 +666,15 @@ fun GoatXrApp(
                                 onRateCommunity = viewModel::rateCommunityServer,
                                 onReportCommunity = viewModel::reportCommunityServer,
                                 onToggleCommunityFavorite = viewModel::toggleCommunityFavorite,
-                                onShowMessage = viewModel::showMessage
+                                onShowMessage = viewModel::showMessage,
+                                onRetestQuarantined = viewModel::retestQuarantinedProxy,
+                                onRestoreQuarantined = viewModel::restoreQuarantinedProxy,
+                                onSelectBestVerified = {
+                                    val selected = viewModel.selectBestVerifiedServer()
+                                    if (selected != null) {
+                                        viewModel.selectProfile(selected.id, "PROXY")
+                                    }
+                                }
                             )
 
                             MainDestination.SERVER_HUB -> ServerHubScreen(
@@ -765,6 +815,7 @@ fun GoatXrApp(
                                 onAcceptExperimentalDisclosure = viewModel::acceptExperimentalDisclosureAndEnable,
                                 onUseStandardProxyMode = viewModel::useStandardProxyMode
                             )
+                        }
                         }
                     }
                 }

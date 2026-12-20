@@ -130,11 +130,30 @@ object LiveStatusClassifier {
 
 enum class ConnectionState(val label: String) {
     DISCONNECTED("Disconnected"),
+    SCANNING("Scanning"),
+    SERVER_SELECTED("Server Selected"),
     CONNECTING("Connecting"),
+    AUTHENTICATING("Authenticating"),
+    HANDSHAKE_VERIFICATION("Handshake Verification"),
     CONNECTED("Connected"),
     RECONNECTING("Reconnecting"),
     DISCONNECTING("Disconnecting"),
-    CONNECTION_ERROR("Connection Error")
+    CONNECTION_FAILED("Connection Failed"),
+    CONNECTION_ERROR("Connection Error"),
+    REGION_RESTRICTED("Region Restricted"),
+    PROFILE_BLOCKED("Profile Blocked");
+
+    val isFailure: Boolean
+        get() = this == CONNECTION_FAILED ||
+            this == CONNECTION_ERROR ||
+            this == REGION_RESTRICTED ||
+            this == PROFILE_BLOCKED
+
+    val isInProgress: Boolean
+        get() = this == CONNECTING ||
+            this == AUTHENTICATING ||
+            this == HANDSHAKE_VERIFICATION ||
+            this == RECONNECTING
 }
 
 enum class ServerSourceType(val label: String) {
@@ -213,6 +232,8 @@ data class ConnectionTelemetry(
     val dnsSummary: String = "System Default",
     val encryptionSummary: String = "Not Connected",
     val statusDetail: String = "Select a verified profile or configure your own server.",
+    val tunnelVerificationStage: String = "",
+    val selectedServerBlocked: Boolean = false,
     val errorCategory: ConnectionErrorCategory? = null,
     val isExitCountryRestriction: Boolean = false,
     val isPartialRelay: Boolean = false,

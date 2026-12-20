@@ -9,6 +9,8 @@ import com.example.data.model.ProtocolType
 import com.example.data.model.ServerLiveStatus
 import com.example.data.model.ServerSourceType
 import com.example.data.model.VerificationStatus
+import com.example.data.remote.GeoAccessService
+import com.example.data.remote.GeoPolicyConfig
 
 enum class ServerSortMode(val label: String) {
     DEFAULT_ONLINE_PING("Online + Low Ping"),
@@ -46,12 +48,14 @@ data class ServerLocationEntry(
     val lastTestedAt: Long?,
     val createdAt: Long,
     val notes: String,
+    val isPolicyBlocked: Boolean = false,
     val proxyEntity: ProxyProfileEntity? = null,
     val vpnEntity: VpnProfileEntity? = null
 ) {
     val isEngineConnectable: Boolean
         get() = protocol.engineIntegrated &&
             !protocol.isLegacyUnsafe &&
+            !isPolicyBlocked &&
             host.isNotBlank() &&
             port in 1..65535
 }
@@ -60,9 +64,14 @@ object ServerLocationCatalog {
     fun buildEntries(
         proxies: List<ProxyProfileEntity>,
         vpns: List<VpnProfileEntity>,
-        testingIds: Set<String>
+        testingIds: Set<String>,
+        blockedExitCountries: List<String> = GeoPolicyConfig.DEFAULT_BLOCKED_EXIT
     ): List<ServerLocationEntry> {
-        val proxyEntries = proxies.map { p ->
+        val proxyEntries = proxies.mapNotNull { p ->
+            val isBlocked = GeoAccessService.isCountryBlocked(p.countryCode, blockedExitCountries)
+            // Auto-scanned endpoints from blocked exit countries (e.g. DE) must NOT appear in selectable server list
+            if (isBlocked && p.sourceType == "FREE_PROXY_API") return@mapNotNull null
+
             val proto = enumValues<ProtocolType>().firstOrNull { it.name == p.protocol } ?: ProtocolType.SOCKS5
             val verif = enumValues<VerificationStatus>().firstOrNull { it.name == p.verificationStatus }
                 ?: VerificationStatus.UNCHECKED
@@ -98,11 +107,15 @@ object ServerLocationCatalog {
                 lastTestedAt = p.lastTestedAt,
                 createdAt = p.createdAt,
                 notes = p.notes,
+                isPolicyBlocked = isBlocked,
                 proxyEntity = p
             )
         }
 
-        val vpnEntries = vpns.map { v ->
+        val vpnEntries = vpns.mapNotNull { v ->
+            val isBlocked = GeoAccessService.isCountryBlocked(v.countryCode, blockedExitCountries)
+            if (isBlocked && v.sourceType == "FREE_PROXY_API") return@mapNotNull null
+
             val proto = enumValues<ProtocolType>().firstOrNull { it.name == v.protocol } ?: ProtocolType.V2RAY
             val verif = enumValues<VerificationStatus>().firstOrNull { it.name == v.verificationStatus }
                 ?: VerificationStatus.UNCHECKED
@@ -138,6 +151,7 @@ object ServerLocationCatalog {
                 lastTestedAt = v.lastTestedAt,
                 createdAt = v.createdAt,
                 notes = v.notes,
+                isPolicyBlocked = isBlocked,
                 vpnEntity = v
             )
         }

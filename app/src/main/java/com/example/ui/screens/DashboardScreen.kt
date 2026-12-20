@@ -90,7 +90,9 @@ import com.example.data.model.DiagnosticRecoveryAction
 import com.example.data.remote.CityVisualCatalog
 import com.example.data.remote.GeoPolicyDecision
 import com.example.i18n.LocalGoatStrings
+import com.example.i18n.localized
 import com.example.ui.components.CircularFlagBadge
+import com.example.ui.components.ConnectionFailureCard
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.GoatXrLogo
 import com.example.ui.components.SectionHeader
@@ -126,7 +128,8 @@ fun DashboardScreen(
     onOpenAccount: () -> Unit,
     onOpenVip: () -> Unit,
     onChangeCityBgMode: (CityBackgroundMode) -> Unit,
-    onDiagnosticRecovery: (DiagnosticRecoveryAction) -> Unit = {}
+    onDiagnosticRecovery: (DiagnosticRecoveryAction) -> Unit = {},
+    onReturnHomeFromFailure: () -> Unit = {}
 ) {
     val tokens = LocalGoatTokens.current
     val strings = LocalGoatStrings.current
@@ -169,14 +172,8 @@ fun DashboardScreen(
         strings.valueUnknown
     } else rawCity
 
-    val stateLabel = when (telemetry.state) {
-        ConnectionState.DISCONNECTED -> strings.stateDisconnected
-        ConnectionState.CONNECTING -> strings.stateConnecting
-        ConnectionState.CONNECTED -> strings.stateConnected
-        ConnectionState.RECONNECTING -> strings.stateReconnecting
-        ConnectionState.DISCONNECTING -> strings.stateDisconnecting
-        ConnectionState.CONNECTION_ERROR -> strings.stateError
-    }
+    val stateLabel = telemetry.state.localized(strings)
+    val isRegionBlocked = geoDecision is GeoPolicyDecision.Blocked
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -282,8 +279,16 @@ fun DashboardScreen(
                     val stateColor by animateColorAsState(
                         targetValue = when (telemetry.state) {
                             ConnectionState.CONNECTED -> EmeraldSafe
-                            ConnectionState.CONNECTING, ConnectionState.RECONNECTING -> CyanElectric
-                            ConnectionState.DISCONNECTING -> AmberWarn
+                            ConnectionState.CONNECTING,
+                            ConnectionState.AUTHENTICATING,
+                            ConnectionState.HANDSHAKE_VERIFICATION,
+                            ConnectionState.SCANNING,
+                            ConnectionState.RECONNECTING -> CyanElectric
+                            ConnectionState.SERVER_SELECTED -> TurquoiseVivid
+                            ConnectionState.DISCONNECTING,
+                            ConnectionState.PROFILE_BLOCKED -> AmberWarn
+                            ConnectionState.REGION_RESTRICTED,
+                            ConnectionState.CONNECTION_FAILED,
                             ConnectionState.CONNECTION_ERROR -> CrimsonAlert
                             ConnectionState.DISCONNECTED -> MaterialTheme.colorScheme.primary
                         },
@@ -304,6 +309,7 @@ fun DashboardScreen(
                         connectLabel = strings.btnConnect,
                         disconnectLabel = strings.btnDisconnect,
                         connectingLabel = strings.btnConnecting,
+                        enabled = !isRegionBlocked,
                         onClick = onToggleConnect
                     )
 
@@ -332,8 +338,21 @@ fun DashboardScreen(
                     Text(
                         text = displayDetail,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (telemetry.state == ConnectionState.CONNECTION_ERROR) CrimsonAlert else tokens.cardSecondaryContentColor
+                        color = if (telemetry.state.isFailure) CrimsonAlert else tokens.cardSecondaryContentColor
                     )
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = onOpenProxyHub,
+                        modifier = Modifier.testTag("dashboard_change_server_button")
+                    ) {
+                        Text(
+                            text = if (selectedProxy == null && selectedVpn == null) {
+                                strings.locOpenProxyHub
+                            } else {
+                                "Sunucu Değiştir"
+                            }
+                        )
+                    }
                     if (telemetry.state == ConnectionState.CONNECTED && telemetry.isPartialRelay) {
                         Spacer(Modifier.height(8.dp))
                         StatusBadge(
@@ -358,52 +377,17 @@ fun DashboardScreen(
             }
         }
 
-        // Structured Connection Diagnostic Card on Error
-        if (telemetry.state == ConnectionState.CONNECTION_ERROR && telemetry.errorCategory != null) {
+        // Modern V8.5 Connection Failure Diagnostic Panel
+        if (telemetry.state.isFailure) {
             item {
-                val category = telemetry.errorCategory
-                GoatGlassCard(
-                    modifier = Modifier
-                        .widthIn(max = 640.dp)
-                        .testTag("connection_diagnostic_card"),
-                    highlightBorder = CrimsonAlert.copy(alpha = 0.65f)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Warning,
-                            contentDescription = category.localizedTitle(prefs.language),
-                            tint = CrimsonAlert,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = category.localizedTitle(prefs.language),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = CrimsonAlert
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = telemetry.statusDetail.ifBlank {
-                            category.localizedExplanation(
-                                language = prefs.language,
-                                isExitRestriction = telemetry.isExitCountryRestriction
-                            )
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.cardContentColor
-                    )
-                    if (category.defaultRecoveryAction != DiagnosticRecoveryAction.NONE) {
-                        Spacer(Modifier.height(10.dp))
-                        Button(
-                            onClick = { onDiagnosticRecovery(category.defaultRecoveryAction) },
-                            colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
-                            modifier = Modifier.testTag("diagnostic_recovery_button")
-                        ) {
-                            Text("${strings.diagRecoveryActionLabel}: ${category.localizedRecoveryLabel(prefs.language)}")
-                        }
-                    }
-                }
+                ConnectionFailureCard(
+                    telemetry = telemetry,
+                    language = prefs.language,
+                    onRetry = { onDiagnosticRecovery(DiagnosticRecoveryAction.RETRY_CONNECTION) },
+                    onChangeServer = { onDiagnosticRecovery(DiagnosticRecoveryAction.OPEN_LOCATIONS) },
+                    onOpenDiagnostics = { onDiagnosticRecovery(DiagnosticRecoveryAction.OPEN_CONNECTION_LAB) },
+                    onReturnHome = onReturnHomeFromFailure
+                )
             }
         }
 
@@ -753,13 +737,14 @@ private fun AnimatedConnectOrb(
     connectLabel: String,
     disconnectLabel: String,
     connectingLabel: String,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val tokens = LocalGoatTokens.current
     val infinite = rememberInfiniteTransition(label = "connectPulse")
     val pulse by infinite.animateFloat(
         initialValue = 1.0f,
-        targetValue = if (animationsEnabled && (state == ConnectionState.CONNECTED || state == ConnectionState.CONNECTING)) 1.12f else 1.0f,
+        targetValue = if (animationsEnabled && (state == ConnectionState.CONNECTED || state.isInProgress)) 1.12f else 1.0f,
         animationSpec = infiniteRepeatable(
             animation = tween(1400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -767,7 +752,7 @@ private fun AnimatedConnectOrb(
         label = "pulseScale"
     )
 
-    val orbTextColor = tokens.cardContentColor
+    val orbTextColor = if (enabled) tokens.cardContentColor else tokens.cardSecondaryContentColor
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.size(172.dp)
@@ -776,7 +761,7 @@ private fun AnimatedConnectOrb(
             modifier = Modifier
                 .size(164.dp)
                 .scale(pulse)
-                .alpha(if (state == ConnectionState.DISCONNECTED) 0.25f else 0.45f)
+                .alpha(if (state == ConnectionState.DISCONNECTED || !enabled) 0.22f else 0.45f)
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
@@ -791,22 +776,22 @@ private fun AnimatedConnectOrb(
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            accentColor.copy(alpha = 0.28f),
-                            VioletAura.copy(alpha = 0.22f)
+                            accentColor.copy(alpha = if (enabled) 0.28f else 0.12f),
+                            VioletAura.copy(alpha = if (enabled) 0.22f else 0.10f)
                         )
                     )
                 )
-                .border(2.5.dp, accentColor, CircleShape)
-                .clickable(onClick = onClick)
+                .border(2.5.dp, if (enabled) accentColor else accentColor.copy(alpha = 0.4f), CircleShape)
+                .clickable(enabled = enabled, onClick = onClick)
                 .testTag("main_connect_button"),
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(
                     imageVector = Icons.Rounded.PowerSettingsNew,
-                    contentDescription = when (state) {
-                        ConnectionState.CONNECTED -> disconnectLabel
-                        ConnectionState.CONNECTING -> connectingLabel
+                    contentDescription = when {
+                        state == ConnectionState.CONNECTED -> disconnectLabel
+                        state.isInProgress -> connectingLabel
                         else -> connectLabel
                     },
                     tint = orbTextColor,
@@ -814,9 +799,9 @@ private fun AnimatedConnectOrb(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = when (state) {
-                        ConnectionState.CONNECTED -> disconnectLabel
-                        ConnectionState.CONNECTING -> connectingLabel
+                    text = when {
+                        state == ConnectionState.CONNECTED -> disconnectLabel
+                        state.isInProgress -> connectingLabel
                         else -> connectLabel
                     },
                     style = MaterialTheme.typography.labelLarge,

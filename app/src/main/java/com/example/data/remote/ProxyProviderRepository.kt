@@ -13,7 +13,10 @@ import com.example.ui.components.CountryFlagUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -23,12 +26,31 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+
+enum class ProviderFetchState(val labelTr: String, val isSuccess: Boolean = false, val isFailure: Boolean = false) {
+    IDLE("Hazır"),
+    CONNECTED("Bağlı", isSuccess = true),
+    LOADING("Yükleniyor"),
+    LOADED("Yüklendi", isSuccess = true),
+    PARTIALLY_LOADED("Kısmen Yüklendi", isSuccess = true),
+    RETRYING("Yeniden Deneniyor"),
+    FAILED("Başarısız", isFailure = true);
+
+    companion object {
+        val SUCCESS: ProviderFetchState get() = LOADED
+        val ERROR: ProviderFetchState get() = FAILED
+    }
+}
 
 data class ProviderRefreshOutcome(
     val sourceId: String,
@@ -37,14 +59,22 @@ data class ProviderRefreshOutcome(
     val proxies: List<ProxyProfileEntity>,
     val statusMessage: String,
     val error: String? = null,
-    val skippedDueToCooldown: Boolean = false
+    val skippedDueToCooldown: Boolean = false,
+    val skippedDuplicateInFlight: Boolean = false,
+    val fetchState: ProviderFetchState = if (error == null) ProviderFetchState.LOADED else ProviderFetchState.FAILED,
+    val isTlsError: Boolean = false,
+    val filteredBlockedCount: Int = 0,
+    val skippedMalformedLines: Int = 0,
+    val httpStatusCode: Int? = null
 )
 
 data class ProviderBatchRefreshResult(
     val outcomes: List<ProviderRefreshOutcome>,
     val mergedProxies: List<ProxyProfileEntity>,
     val successCount: Int,
-    val failureCount: Int
+    val failureCount: Int,
+    val filteredBlockedCount: Int = 0,
+    val skippedDuplicateBatch: Boolean = false
 )
 
 data class CachedPingEntry(
@@ -66,7 +96,9 @@ data class TcpPingResult(
  * and short-term TCP latency caching separate from protocol verification.
  */
 class ProxyProviderRepository(
-    private val httpClient: OkHttpClient = defaultHttpClient()
+    private val httpClient: OkHttpClient = defaultHttpClient(),
+    private val http1FallbackClient: OkHttpClient = defaultHttp1Client(),
+    val geoCache: ProxyGeoCache = ProxyGeoCache()
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -74,47 +106,86 @@ class ProxyProviderRepository(
     }
 
     private val pingCache = ConcurrentHashMap<String, CachedPingEntry>()
+    private val refreshMutex = Mutex()
+    private val activeSourceUrls = ConcurrentHashMap.newKeySet<String>()
+    private var batchRefreshActive = false
 
     suspend fun refreshProviders(
         sources: List<ApiSourceEntity>,
         forceRefresh: Boolean = true,
-        nowMs: Long = System.currentTimeMillis()
-    ): ProviderBatchRefreshResult = supervisorScope {
-        val uniqueEnabled = deduplicateSourcesByUrl(sources.filter { it.enabled })
-        val outcomes = uniqueEnabled.map { source ->
-            async(Dispatchers.IO) {
-                val cooldownMs = (source.refreshIntervalMinutes.coerceIn(1, 1440)) * 60_000L
-                val lastAt = source.lastFetchedAt
-                if (!forceRefresh && lastAt != null && (nowMs - lastAt) < cooldownMs) {
-                    ProviderRefreshOutcome(
-                        sourceId = source.id,
-                        providerName = source.name,
-                        sourceUrl = source.url,
-                        proxies = emptyList(),
-                        statusMessage = source.lastStatusMessage,
-                        error = null,
-                        skippedDueToCooldown = true
-                    )
-                } else {
-                    fetchSingleProvider(source)
-                }
+        nowMs: Long = System.currentTimeMillis(),
+        blockedExitCountries: List<String> = GeoPolicyConfig.DEFAULT_BLOCKED_EXIT,
+        onStateChange: ((sourceId: String, state: ProviderFetchState) -> Unit)? = null
+    ): ProviderBatchRefreshResult {
+        val claimedBatch = refreshMutex.withLock {
+            if (batchRefreshActive) false else {
+                batchRefreshActive = true
+                true
             }
-        }.awaitAll()
+        }
+        if (!claimedBatch) {
+            return ProviderBatchRefreshResult(
+                outcomes = emptyList(),
+                mergedProxies = emptyList(),
+                successCount = 0,
+                failureCount = 0,
+                skippedDuplicateBatch = true
+            )
+        }
+        return try {
+            supervisorScope {
+                val uniqueEnabled = deduplicateSourcesByUrl(sources.filter { it.enabled })
+                val outcomes = uniqueEnabled.map { source ->
+                    async(Dispatchers.IO) {
+                        val cooldownMs = (source.refreshIntervalMinutes.coerceIn(1, 1440)) * 60_000L
+                        val lastAt = source.lastFetchedAt
+                        if (!forceRefresh && lastAt != null && (nowMs - lastAt) < cooldownMs) {
+                            ProviderRefreshOutcome(
+                                sourceId = source.id,
+                                providerName = source.name,
+                                sourceUrl = source.url,
+                                proxies = emptyList(),
+                                statusMessage = source.lastStatusMessage,
+                                error = null,
+                                skippedDueToCooldown = true,
+                                fetchState = ProviderFetchState.IDLE
+                            )
+                        } else {
+                            fetchSingleProvider(
+                                source = source,
+                                blockedExitCountries = blockedExitCountries,
+                                onStateChange = onStateChange
+                            )
+                        }
+                    }
+                }.awaitAll()
 
-        val allParsed = outcomes.flatMap { it.proxies }
-        val deduplicated = deduplicateProxiesAcrossProviders(allParsed)
-        val successes = outcomes.count { it.error == null && !it.skippedDueToCooldown }
-        val failures = outcomes.count { it.error != null }
+                val allParsed = outcomes.flatMap { it.proxies }
+                val deduplicated = deduplicateProxiesAcrossProviders(allParsed)
+                val successes = outcomes.count {
+                    it.error == null && !it.skippedDueToCooldown && !it.skippedDuplicateInFlight
+                }
+                val failures = outcomes.count { it.error != null }
+                val blockedFiltered = outcomes.sumOf { it.filteredBlockedCount }
 
-        ProviderBatchRefreshResult(
-            outcomes = outcomes,
-            mergedProxies = deduplicated,
-            successCount = successes,
-            failureCount = failures
-        )
+                ProviderBatchRefreshResult(
+                    outcomes = outcomes,
+                    mergedProxies = deduplicated,
+                    successCount = successes,
+                    failureCount = failures,
+                    filteredBlockedCount = blockedFiltered
+                )
+            }
+        } finally {
+            refreshMutex.withLock { batchRefreshActive = false }
+        }
     }
 
-    suspend fun fetchSingleProvider(source: ApiSourceEntity): ProviderRefreshOutcome = withContext(Dispatchers.IO) {
+    suspend fun fetchSingleProvider(
+        source: ApiSourceEntity,
+        blockedExitCountries: List<String> = GeoPolicyConfig.DEFAULT_BLOCKED_EXIT,
+        onStateChange: ((sourceId: String, state: ProviderFetchState) -> Unit)? = null
+    ): ProviderRefreshOutcome = withContext(Dispatchers.IO) {
         when (val validation = UrlSecurityValidator.validateRemoteUrl(source.url, source.allowInsecureHttp)) {
             is UrlValidationResult.Invalid -> return@withContext ProviderRefreshOutcome(
                 sourceId = source.id,
@@ -122,7 +193,8 @@ class ProxyProviderRepository(
                 sourceUrl = source.url,
                 proxies = emptyList(),
                 statusMessage = "Engellendi: ${validation.reason}",
-                error = validation.reason
+                error = validation.reason,
+                fetchState = ProviderFetchState.ERROR
             )
             is UrlValidationResult.RequiresHttpConsent -> return@withContext ProviderRefreshOutcome(
                 sourceId = source.id,
@@ -130,107 +202,294 @@ class ProxyProviderRepository(
                 sourceUrl = source.url,
                 proxies = emptyList(),
                 statusMessage = "Güvensiz HTTP URL onayı gerekiyor",
-                error = "HTTP consent required"
+                error = "HTTP consent required",
+                fetchState = ProviderFetchState.ERROR
             )
             is UrlValidationResult.Valid -> Unit
         }
 
-        val request = Request.Builder()
-            .url(source.url.trim())
-            .header("Accept", "application/json, text/plain;q=0.9, */*;q=0.8")
-            .header("User-Agent", "GoatXr-Android/2.8")
-            .build()
+        val urlKey = source.url.trim().lowercase()
+        if (!activeSourceUrls.add(urlKey)) {
+            return@withContext ProviderRefreshOutcome(
+                sourceId = source.id,
+                providerName = source.name,
+                sourceUrl = source.url,
+                proxies = emptyList(),
+                statusMessage = "Kaynak zaten yenileniyor...",
+                error = null,
+                skippedDuplicateInFlight = true,
+                fetchState = ProviderFetchState.LOADING
+            )
+        }
 
         try {
-            httpClient.newCall(request).execute().use { response ->
+            val format = enumValues<ApiResponseFormat>()
+                .firstOrNull { it.name == source.responseFormat } ?: ApiResponseFormat.AUTO
+            val acceptHeader = when (format) {
+                ApiResponseFormat.PLAIN_TEXT -> "text/plain, text/*;q=0.9, */*;q=0.5"
+                ApiResponseFormat.JSON_ARRAY,
+                ApiResponseFormat.JSON_OBJECT,
+                ApiResponseFormat.CUSTOM_MAPPING -> "application/json, text/plain;q=0.6, */*;q=0.4"
+                ApiResponseFormat.AUTO -> "application/json, text/plain;q=0.9, */*;q=0.8"
+            }
+
+            val request = Request.Builder()
+                .url(source.url.trim())
+                .header("Accept", acceptHeader)
+                .header("User-Agent", "GoatXr-Android/8.5")
+                .build()
+
+            var lastOutcome: ProviderRefreshOutcome? = null
+            // Attempt 0: default client (HTTP/2+TLS strict). Attempt 1: HTTP/1.1 fallback (strict TLS still enforced) with short backoff.
+            for (attempt in 0..MAX_FETCH_RETRIES) {
+                if (attempt == 0) {
+                    onStateChange?.invoke(source.id, ProviderFetchState.LOADING)
+                } else {
+                    onStateChange?.invoke(source.id, ProviderFetchState.RETRYING)
+                }
+                val client = if (attempt == 0) httpClient else http1FallbackClient
+                val outcome = executeProviderRequest(
+                    client = client,
+                    request = request,
+                    source = source,
+                    format = format,
+                    blockedExitCountries = blockedExitCountries
+                )
+                if (outcome.error == null || !isRetryableOutcome(outcome) || attempt == MAX_FETCH_RETRIES) {
+                    lastOutcome = outcome
+                    break
+                }
+                lastOutcome = outcome
+                delay(RETRY_BACKOFF_MS * (attempt + 1))
+            }
+            val finalOutcome = lastOutcome ?: ProviderRefreshOutcome(
+                sourceId = source.id,
+                providerName = source.name,
+                sourceUrl = source.url,
+                proxies = emptyList(),
+                statusMessage = "Hata: İstek tamamlanamadı",
+                error = "Request failed",
+                fetchState = ProviderFetchState.FAILED
+            )
+            onStateChange?.invoke(source.id, finalOutcome.fetchState)
+            finalOutcome
+        } finally {
+            activeSourceUrls.remove(urlKey)
+        }
+    }
+
+    private fun executeProviderRequest(
+        client: OkHttpClient,
+        request: Request,
+        source: ApiSourceEntity,
+        format: ApiResponseFormat,
+        blockedExitCountries: List<String>
+    ): ProviderRefreshOutcome {
+        return try {
+            client.newCall(request).execute().use { response ->
                 if (response.code == 429) {
                     val msg = "HTTP 429: Hız sınırı aşıldı, daha sonra tekrar deneyin"
-                    return@withContext ProviderRefreshOutcome(
+                    return ProviderRefreshOutcome(
                         sourceId = source.id,
                         providerName = source.name,
                         sourceUrl = source.url,
                         proxies = emptyList(),
                         statusMessage = msg,
-                        error = msg
+                        error = msg,
+                        fetchState = ProviderFetchState.ERROR
                     )
                 }
                 if (!response.isSuccessful) {
                     val msg = "HTTP ${response.code}: ${response.message.ifBlank { "Sunucu hatası" }}"
-                    return@withContext ProviderRefreshOutcome(
+                    return ProviderRefreshOutcome(
                         sourceId = source.id,
                         providerName = source.name,
                         sourceUrl = source.url,
                         proxies = emptyList(),
                         statusMessage = msg,
-                        error = msg
+                        error = msg,
+                        fetchState = ProviderFetchState.ERROR
                     )
                 }
 
-                val body = response.body ?: return@withContext ProviderRefreshOutcome(
+                val contentType = response.header("Content-Type").orEmpty()
+                val body = response.body ?: return ProviderRefreshOutcome(
                     sourceId = source.id,
                     providerName = source.name,
                     sourceUrl = source.url,
                     proxies = emptyList(),
                     statusMessage = "Boş yanıt gövdesi",
-                    error = "Empty response"
+                    error = "Empty response",
+                    fetchState = ProviderFetchState.ERROR
                 )
                 val contentLength = body.contentLength()
                 if (contentLength > MAX_RESPONSE_BYTES) {
                     val msg = "Yanıt 2 MB güvenlik sınırını aştı"
-                    return@withContext ProviderRefreshOutcome(
+                    return ProviderRefreshOutcome(
                         sourceId = source.id,
                         providerName = source.name,
                         sourceUrl = source.url,
                         proxies = emptyList(),
                         statusMessage = msg,
-                        error = msg
+                        error = msg,
+                        fetchState = ProviderFetchState.ERROR
                     )
                 }
 
                 val rawText = body.string()
                 if (rawText.toByteArray().size > MAX_RESPONSE_BYTES) {
                     val msg = "Yanıt 2 MB güvenlik sınırını aştı"
-                    return@withContext ProviderRefreshOutcome(
+                    return ProviderRefreshOutcome(
                         sourceId = source.id,
                         providerName = source.name,
                         sourceUrl = source.url,
                         proxies = emptyList(),
                         statusMessage = msg,
-                        error = msg
+                        error = msg,
+                        fetchState = ProviderFetchState.ERROR
                     )
                 }
 
-                if (rawText.isBlank()) {
-                    return@withContext ProviderRefreshOutcome(
+                val contentError = validateContentTypeAndBody(contentType, rawText, format)
+                if (contentError != null) {
+                    return ProviderRefreshOutcome(
                         sourceId = source.id,
                         providerName = source.name,
                         sourceUrl = source.url,
                         proxies = emptyList(),
-                        statusMessage = "Kaynak 0 kayıt döndürdü",
-                        error = null
+                        statusMessage = "İçerik hatası: $contentError",
+                        error = contentError,
+                        fetchState = ProviderFetchState.ERROR
                     )
                 }
 
-                val format = enumValues<ApiResponseFormat>()
-                    .firstOrNull { it.name == source.responseFormat } ?: ApiResponseFormat.AUTO
-                val parsed = parseResponse(rawText, format, source)
+                if (rawText.isBlank()) {
+                    return ProviderRefreshOutcome(
+                        sourceId = source.id,
+                        providerName = source.name,
+                        sourceUrl = source.url,
+                        proxies = emptyList(),
+                        statusMessage = "Kaynak boş yanıt döndürdü (0 kayıt)",
+                        error = "Empty provider payload",
+                        fetchState = ProviderFetchState.FAILED,
+                        httpStatusCode = response.code
+                    )
+                }
 
+                val parsedAll = parseResponse(rawText, format, source)
+                if (parsedAll.isEmpty()) {
+                    return ProviderRefreshOutcome(
+                        sourceId = source.id,
+                        providerName = source.name,
+                        sourceUrl = source.url,
+                        proxies = emptyList(),
+                        statusMessage = "HTTP ${response.code} alındı ancak geçerli proxy ayrıştırılamadı",
+                        error = "No valid proxy entries parsed",
+                        fetchState = ProviderFetchState.FAILED,
+                        httpStatusCode = response.code
+                    )
+                }
+
+                val rawNonEmptyLines = if (format == ApiResponseFormat.PLAIN_TEXT) {
+                    rawText.lineSequence().count {
+                        val t = it.trim()
+                        t.isNotEmpty() && !t.startsWith("#") && !t.startsWith("//")
+                    }
+                } else parsedAll.size
+                val skippedMalformed = (rawNonEmptyLines - parsedAll.size).coerceAtLeast(0)
+
+                // Cache valid provider country metadata for reuse and filter blocked exit countries (e.g. DE) from auto-scanned list
+                val allowed = mutableListOf<ProxyProfileEntity>()
+                var filteredOut = 0
+                parsedAll.forEach { proxy ->
+                    if (GeoAccessService.isValidIso2Country(proxy.countryCode)) {
+                        geoCache.putCached(
+                            ipOrHost = proxy.host,
+                            countryCode = proxy.countryCode,
+                            countryName = proxy.countryName,
+                            city = proxy.city,
+                            resolvedIp = proxy.host,
+                            verified = true,
+                            source = source.name
+                        )
+                    }
+                    if (GeoAccessService.isCountryBlocked(proxy.countryCode, blockedExitCountries)) {
+                        filteredOut++
+                    } else {
+                        allowed.add(proxy)
+                    }
+                }
+
+                val isPartial = allowed.isNotEmpty() && (skippedMalformed > 0 || filteredOut > 0)
+                val finalState = when {
+                    allowed.isEmpty() -> ProviderFetchState.PARTIALLY_LOADED
+                    isPartial -> ProviderFetchState.PARTIALLY_LOADED
+                    else -> ProviderFetchState.LOADED
+                }
+                val suffixParts = buildList {
+                    if (filteredOut > 0) add("$filteredOut engelli ülke gizlendi")
+                    if (skippedMalformed > 0) add("$skippedMalformed hatalı satır atlandı")
+                }
+                val statusSuffix = if (suffixParts.isNotEmpty()) " (${suffixParts.joinToString(", ")})" else ""
                 ProviderRefreshOutcome(
                     sourceId = source.id,
                     providerName = source.name,
                     sourceUrl = source.url,
-                    proxies = parsed,
-                    statusMessage = "${parsed.size} proxy yüklendi",
-                    error = null
+                    proxies = allowed,
+                    statusMessage = "${allowed.size} proxy yüklendi$statusSuffix",
+                    error = null,
+                    fetchState = finalState,
+                    filteredBlockedCount = filteredOut,
+                    skippedMalformedLines = skippedMalformed,
+                    httpStatusCode = response.code
                 )
             }
+        } catch (e: SSLHandshakeException) {
+            val friendly = classifyTlsFailure(e)
+            ProviderRefreshOutcome(
+                sourceId = source.id,
+                providerName = source.name,
+                sourceUrl = source.url,
+                proxies = emptyList(),
+                statusMessage = "TLS Hatası: $friendly",
+                error = friendly,
+                fetchState = ProviderFetchState.ERROR,
+                isTlsError = true
+            )
+        } catch (e: SSLException) {
+            val friendly = classifyTlsFailure(e)
+            ProviderRefreshOutcome(
+                sourceId = source.id,
+                providerName = source.name,
+                sourceUrl = source.url,
+                proxies = emptyList(),
+                statusMessage = "TLS Hatası: $friendly",
+                error = friendly,
+                fetchState = ProviderFetchState.ERROR,
+                isTlsError = true
+            )
         } catch (e: SocketTimeoutException) {
             val msg = "Zaman aşımı: Kaynak yanıt vermedi"
-            ProviderRefreshOutcome(source.id, source.name, source.url, emptyList(), msg, msg)
+            ProviderRefreshOutcome(source.id, source.name, source.url, emptyList(), msg, msg, fetchState = ProviderFetchState.ERROR)
+        } catch (e: IOException) {
+            val msg = e.localizedMessage?.take(120) ?: "Ağ bağlantı hatası"
+            ProviderRefreshOutcome(source.id, source.name, source.url, emptyList(), "Hata: $msg", msg, fetchState = ProviderFetchState.ERROR)
         } catch (e: Exception) {
-            val msg = e.localizedMessage?.take(120) ?: "Ağ hatası"
-            ProviderRefreshOutcome(source.id, source.name, source.url, emptyList(), "Hata: $msg", msg)
+            val msg = e.localizedMessage?.take(120) ?: "Beklenmeyen ayrıştırma/ağ hatası"
+            ProviderRefreshOutcome(source.id, source.name, source.url, emptyList(), "Hata: $msg", msg, fetchState = ProviderFetchState.ERROR)
         }
+    }
+
+    private fun isRetryableOutcome(outcome: ProviderRefreshOutcome): Boolean {
+        if (outcome.isTlsError) return true
+        val err = outcome.error?.lowercase().orEmpty()
+        return err.contains("zaman aşımı") ||
+            err.contains("timeout") ||
+            err.contains("reset") ||
+            err.contains("unexpected end") ||
+            err.contains("http 502") ||
+            err.contains("http 503") ||
+            err.contains("http 504")
     }
 
     fun parseResponse(
@@ -535,6 +794,8 @@ class ProxyProviderRepository(
         const val MAX_PROXIES_PER_PROVIDER = 250
         const val PING_TIMEOUT_MS = 3500
         const val PING_CACHE_TTL_MS = 60_000L
+        const val MAX_FETCH_RETRIES = 1
+        const val RETRY_BACKOFF_MS = 600L
 
         private val SCHEME_PROXY_REGEX =
             Regex("^(socks5|socks4|https|http)://([^/\\s]+).*$", RegexOption.IGNORE_CASE)
@@ -544,7 +805,61 @@ class ProxyProviderRepository(
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(false)
+            .retryOnConnectionFailure(true)
             .build()
+
+        /**
+         * HTTP/1.1 retry client used when HTTP/2/ALPN negotiation or middlebox TLS framing triggers an SSLException.
+         * TLS certificate & hostname verification remain STRICTLY enabled.
+         */
+        fun defaultHttp1Client(): OkHttpClient = OkHttpClient.Builder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(true)
+            .build()
+
+        fun classifyTlsFailure(error: Throwable): String {
+            val msg = error.localizedMessage.orEmpty().lowercase()
+            return when {
+                msg.contains("unable to parse tls packet header") ->
+                    "TLS paket başlığı okunamadı (ağ/güvenlik duvarı müdahalesi veya protokol uyumsuzluğu). TLS doğrulaması güvenlik gereği açık tutuldu."
+                msg.contains("certificate") || msg.contains("certpath") ->
+                    "Sertifika doğrulaması başarısız oldu; güvenli olmayan bağlantı reddedildi."
+                msg.contains("handshake") ->
+                    "TLS el sıkışması tamamlanamadı; JSON CDN kaynağı kullanılabilir."
+                else ->
+                    "TLS/SSL bağlantı hatası (${error.localizedMessage?.take(80) ?: "bilinmiyor"}). Doğrulama kapatılmadı."
+            }
+        }
+
+        fun validateContentTypeAndBody(
+            contentType: String,
+            rawText: String,
+            expectedFormat: ApiResponseFormat
+        ): String? {
+            val lowerType = contentType.lowercase()
+            val trimmed = rawText.trimStart()
+            if (lowerType.contains("text/html") ||
+                trimmed.startsWith("<!doctype html", ignoreCase = true) ||
+                trimmed.startsWith("<html", ignoreCase = true)
+            ) {
+                return "Beklenmeyen HTML yanıtı alındı (captive portal veya hız sınırı sayfası)"
+            }
+            if (expectedFormat == ApiResponseFormat.JSON_ARRAY ||
+                expectedFormat == ApiResponseFormat.JSON_OBJECT
+            ) {
+                if (trimmed.isNotEmpty() && !trimmed.startsWith("[") && !trimmed.startsWith("{")) {
+                    return "JSON bekleniyordu ancak farklı içerik türü döndü ($contentType)"
+                }
+            }
+            if (expectedFormat == ApiResponseFormat.PLAIN_TEXT && lowerType.contains("application/json")) {
+                return "Düz metin bekleniyordu ancak JSON yanıtı alındı"
+            }
+            return null
+        }
 
         fun builtInProxyScrapeSources(): List<ApiSourceEntity> = listOf(
             ApiSourceEntity(

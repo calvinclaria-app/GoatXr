@@ -29,6 +29,8 @@ import com.example.data.model.AppRoutingMode
 import com.example.data.model.AuditEventDoc
 import com.example.data.model.CityBackgroundMode
 import com.example.data.model.CommunityProfileDoc
+import com.example.data.model.ConnectionErrorCategory
+import com.example.data.model.ConnectionState
 import com.example.data.model.ConnectionTelemetry
 import com.example.data.model.ImportPreviewResult
 import com.example.data.model.LauncherIconOption
@@ -44,8 +46,11 @@ import com.example.data.model.SellerProfileDoc
 import com.example.data.model.VerificationStatus
 import com.example.data.model.VpsSpecInput
 import com.example.data.remote.GeoAccessService
+import com.example.data.remote.GeoPolicyConfig
 import com.example.data.remote.GeoPolicyDecision
+import com.example.data.remote.GoatXrPolicyConstants
 import com.example.data.remote.LiveServerMonitorPolicy
+import com.example.data.remote.ProviderFetchState
 import com.example.data.remote.PaymentCheckoutResult
 import com.example.data.remote.PaymentGatewayClient
 import com.example.data.remote.ProfileImportParser
@@ -242,6 +247,12 @@ class GoatXrViewModel @JvmOverloads constructor(
 
     private val _pingingIds = MutableStateFlow<Set<String>>(emptySet())
     val pingingIds: StateFlow<Set<String>> = _pingingIds.asStateFlow()
+
+    private val _loadingSourceIds = MutableStateFlow<Set<String>>(emptySet())
+    val loadingSourceIds: StateFlow<Set<String>> = _loadingSourceIds.asStateFlow()
+
+    private val _sourceFetchStates = MutableStateFlow<Map<String, ProviderFetchState>>(emptyMap())
+    val sourceFetchStates: StateFlow<Map<String, ProviderFetchState>> = _sourceFetchStates.asStateFlow()
 
     private val _importPreview = MutableStateFlow<ImportPreviewResult?>(null)
     val importPreview: StateFlow<ImportPreviewResult?> = _importPreview.asStateFlow()
@@ -590,48 +601,158 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     // --- Selection & Connection ---
-    fun selectProfile(profileId: String, kind: String) {
-        viewModelScope.launch { prefsRepo.setActiveProfile(profileId, kind) }
+    fun currentBlockedExitCountries(): List<String> {
+        return when (val g = _geoDecision.value) {
+            is GeoPolicyDecision.Allowed -> g.policy.blockedExitCountries
+            is GeoPolicyDecision.Blocked -> g.policy.blockedExitCountries
+            is GeoPolicyDecision.VerificationError -> g.policy.blockedExitCountries
+            GeoPolicyDecision.Checking -> GeoPolicyConfig.DEFAULT_BLOCKED_EXIT
+        }
     }
 
-    fun connectSelected(context: Context) {
+    fun selectProfile(profileId: String, kind: String) {
+        viewModelScope.launch {
+            prefsRepo.setActiveProfile(profileId, kind)
+            val proxy = if (kind != "VPN") db.proxyProfileDao().getById(profileId) else null
+            val blocked = proxy != null && GeoAccessService.isCountryBlocked(proxy.countryCode, currentBlockedExitCountries())
+            GoatXrVpnService.publishUiState(
+                ConnectionTelemetry(
+                    state = if (blocked) ConnectionState.PROFILE_BLOCKED else ConnectionState.SERVER_SELECTED,
+                    activeProfileId = profileId,
+                    activeProfileName = proxy?.name ?: "",
+                    protocol = proxy?.let { p -> enumValues<ProtocolType>().firstOrNull { it.name == p.protocol } },
+                    serverHost = proxy?.host.orEmpty(),
+                    serverPort = proxy?.port ?: 0,
+                    countryCode = proxy?.countryCode.orEmpty(),
+                    countryName = proxy?.countryName.orEmpty(),
+                    selectedServerBlocked = blocked,
+                    isExitCountryRestriction = blocked,
+                    errorCategory = if (blocked) ConnectionErrorCategory.COUNTRY_ACCESS_RESTRICTION else null,
+                    statusDetail = if (blocked) {
+                        GoatXrPolicyConstants.BLOCKED_EXIT_PROFILE_MESSAGE_TR
+                    } else {
+                        localizedStrings().statusDefaultSelectPrompt
+                    }
+                )
+            )
+        }
+    }
+
+    fun clearFailureToHome() {
+        val hasSelected = !preferences.value.activeProfileId.isNullOrBlank()
+        GoatXrVpnService.resetFailureState(hasSelectedServer = hasSelected)
+    }
+
+    /**
+     * Initiates VPN connection only after validating server selection, exit-country policy (DE),
+     * and regional access policy. Returns false immediately if no server is selected so UI can redirect.
+     */
+    fun connectSelected(context: Context): Boolean {
         val prefs = preferences.value
         val activeId = prefs.activeProfileId
         val kind = prefs.activeProfileKind ?: "PROXY"
-        if (activeId == null) {
-            _statusBanner.value = localizedStrings().msgSelectProfileFirst
-            return
-        }
-        viewModelScope.launch {
-            val geo = geoService.verifyAccessPolicy()
-            _geoDecision.value = geo
-            when (geo) {
-                is GeoPolicyDecision.Blocked -> {
-                    val strings = GoatStringsRegistry.resolve(preferences.value.language)
-                    _statusBanner.value = strings.geoBlockedTitle
-                }
-                is GeoPolicyDecision.VerificationError -> {
-                    val strings = GoatStringsRegistry.resolve(preferences.value.language)
-                    _statusBanner.value = strings.geoErrorMessage
-                }
-                else -> GoatXrVpnService.startConnection(context, activeId, kind)
+        if (activeId.isNullOrBlank()) {
+            val isTr = prefs.language == AppLanguage.TR
+            _statusBanner.value = if (isTr) {
+                GoatXrPolicyConstants.NO_SERVER_SELECTED_MESSAGE_TR
+            } else {
+                localizedStrings().msgSelectProfileFirst
             }
+            return false
         }
+        connectProfileDirectly(context, activeId, kind)
+        return true
     }
 
     fun connectProfileDirectly(context: Context, profileId: String, kind: String) {
         viewModelScope.launch {
             prefsRepo.setActiveProfile(profileId, kind)
+            val isTr = preferences.value.language == AppLanguage.TR
+            val policyBlockedExit = currentBlockedExitCountries()
+
+            // Block quarantined or restricted exit country (e.g., DE) BEFORE requesting or starting VPN tunnel
+            if (kind != "VPN") {
+                val proxy = db.proxyProfileDao().getById(profileId)
+                if (proxy != null && (proxy.isQuarantined || proxy.healthStatus == com.example.data.model.ProxyHealthStatus.QUARANTINED.name)) {
+                    val msg = if (isTr) {
+                        "Bu proxy karantinada olduğu için bağlanılamaz. Önce Karantina Merkezi üzerinden doğrulayın."
+                    } else {
+                        "This proxy is quarantined and cannot be used until validation succeeds."
+                    }
+                    _statusBanner.value = msg
+                    GoatXrVpnService.publishUiState(
+                        ConnectionTelemetry(
+                            state = ConnectionState.PROFILE_BLOCKED,
+                            activeProfileId = proxy.id,
+                            activeProfileName = proxy.name,
+                            protocol = enumValues<ProtocolType>().firstOrNull { it.name == proxy.protocol },
+                            serverHost = proxy.host,
+                            serverPort = proxy.port,
+                            countryCode = proxy.countryCode,
+                            countryName = proxy.countryName,
+                            selectedServerBlocked = true,
+                            isExitCountryRestriction = false,
+                            errorCategory = ConnectionErrorCategory.INVALID_PROXY_CONFIG,
+                            statusDetail = msg
+                        )
+                    )
+                    return@launch
+                }
+                if (proxy != null && GeoAccessService.isCountryBlocked(proxy.countryCode, policyBlockedExit)) {
+                    val msg = if (isTr) {
+                        GoatXrPolicyConstants.BLOCKED_EXIT_PROFILE_MESSAGE_TR
+                    } else {
+                        "This server's exit country is unavailable due to the current connection policy."
+                    }
+                    _statusBanner.value = msg
+                    GoatXrVpnService.publishUiState(
+                        ConnectionTelemetry(
+                            state = ConnectionState.PROFILE_BLOCKED,
+                            activeProfileId = proxy.id,
+                            activeProfileName = proxy.name,
+                            protocol = enumValues<ProtocolType>().firstOrNull { it.name == proxy.protocol },
+                            serverHost = proxy.host,
+                            serverPort = proxy.port,
+                            countryCode = proxy.countryCode,
+                            countryName = proxy.countryName,
+                            selectedServerBlocked = true,
+                            isExitCountryRestriction = true,
+                            errorCategory = ConnectionErrorCategory.COUNTRY_ACCESS_RESTRICTION,
+                            statusDetail = msg
+                        )
+                    )
+                    return@launch
+                }
+            }
+
             val geo = geoService.verifyAccessPolicy()
             _geoDecision.value = geo
             when (geo) {
                 is GeoPolicyDecision.Blocked -> {
-                    val strings = GoatStringsRegistry.resolve(preferences.value.language)
-                    _statusBanner.value = strings.geoBlockedTitle
+                    val msg = if (isTr) {
+                        GoatXrPolicyConstants.RESTRICTED_REGION_BANNER_TR
+                    } else {
+                        localizedStrings().geoBlockedTitle
+                    }
+                    _statusBanner.value = msg
+                    GoatXrVpnService.publishUiState(
+                        ConnectionTelemetry(
+                            state = ConnectionState.REGION_RESTRICTED,
+                            activeProfileId = profileId,
+                            countryCode = geo.detectedCountryCode,
+                            countryName = geo.detectedCountryName,
+                            errorCategory = ConnectionErrorCategory.COUNTRY_ACCESS_RESTRICTION,
+                            isExitCountryRestriction = false,
+                            statusDetail = msg
+                        )
+                    )
                 }
                 is GeoPolicyDecision.VerificationError -> {
-                    val strings = GoatStringsRegistry.resolve(preferences.value.language)
-                    _statusBanner.value = strings.geoErrorMessage
+                    _statusBanner.value = if (isTr) {
+                        GoatXrPolicyConstants.UNCERTAIN_REGION_WARNING_TR
+                    } else {
+                        localizedStrings().geoErrorMessage
+                    }
                 }
                 else -> GoatXrVpnService.startConnection(context, profileId, kind)
             }
@@ -725,30 +846,89 @@ class GoatXrViewModel @JvmOverloads constructor(
         }
     }
 
-    private suspend fun probeSingleProxyInternal(profile: ProxyProfileEntity, emitBanner: Boolean) {
+    fun retestQuarantinedProxy(profile: ProxyProfileEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            probeSingleProxyInternal(profile, emitBanner = true, isQuarantineRestoreAttempt = true)
+        }
+    }
+
+    fun restoreQuarantinedProxy(profile: ProxyProfileEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _statusBanner.value = "${profile.host}:${profile.port} geri yüklenmeden önce doğrulanıyor..."
+            probeSingleProxyInternal(profile, emitBanner = true, isQuarantineRestoreAttempt = true)
+        }
+    }
+
+    fun selectBestVerifiedServer(): ProxyProfileEntity? {
+        val result = com.example.data.model.SmartServerSelector.selectBestVerified(
+            proxies = allProxies.value,
+            blockedExitCountries = currentBlockedExitCountries()
+        )
+        val best = result.selected
+        if (best == null) {
+            _statusBanner.value = com.example.data.model.ProxyQuarantineConstants.NO_VERIFIED_SERVER_TR
+        } else {
+            _statusBanner.value = "En iyi doğrulanmış sunucu seçildi: ${best.host}:${best.port} (${best.protocol})"
+        }
+        return best
+    }
+
+    private suspend fun probeSingleProxyInternal(
+        profile: ProxyProfileEntity,
+        emitBanner: Boolean,
+        isQuarantineRestoreAttempt: Boolean = false
+    ) {
         if (!probeRegistry.tryAcquire(profile.id)) return
         _testingIds.value = probeRegistry.snapshot()
         try {
             val result = probeSemaphore.withPermit {
                 ProxyTester.testProxy(profile)
             }
+            val now = System.currentTimeMillis()
             val latest = db.proxyProfileDao().getById(profile.id) ?: profile
             val nextPingState = when {
                 result.latencyMs != null -> ProxyPingState.REACHABLE.name
                 result.networkStatus == NetworkStatus.TIMEOUT -> ProxyPingState.TIMEOUT.name
                 else -> ProxyPingState.FAILED.name
             }
+            val eval = com.example.data.model.QuarantinePolicy.evaluateProbe(
+                current = latest,
+                verificationStatus = result.status,
+                errorCategory = result.errorCategory,
+                latencyMs = result.latencyMs,
+                detail = result.detail,
+                tcpOnlyProbe = false,
+                nowMs = now
+            )
             db.proxyProfileDao().upsert(
                 latest.copy(
                     verificationStatus = result.status.name,
                     networkStatus = result.networkStatus.name,
                     pingState = nextPingState,
                     latencyMs = result.latencyMs,
-                    lastTestedAt = System.currentTimeMillis()
+                    tcpLatencyMs = result.tcpLatencyMs ?: latest.tcpLatencyMs,
+                    handshakeDurationMs = result.handshakeDurationMs ?: latest.handshakeDurationMs,
+                    endToEndResponseMs = result.endToEndResponseMs ?: latest.endToEndResponseMs,
+                    healthStatus = eval.nextHealthStatus.name,
+                    isQuarantined = eval.shouldQuarantine,
+                    quarantineCategory = eval.quarantineCategory?.name.orEmpty(),
+                    quarantineReason = eval.quarantineReason,
+                    failureCount = eval.nextFailureCount,
+                    lastFailureAt = eval.lastFailureAt,
+                    lastSuccessAt = eval.lastSuccessAt,
+                    lastTestedAt = now
                 )
             )
             if (emitBanner) {
-                _statusBanner.value = "${latest.name}: ${result.detail}"
+                _statusBanner.value = when {
+                    eval.restoredFromQuarantine ->
+                        "${latest.host}:${latest.port} doğrulandı ve karantinadan geri yüklendi."
+                    isQuarantineRestoreAttempt && eval.shouldQuarantine ->
+                        "${latest.host}:${latest.port} doğrulamayı geçemedi, karantinada kaldı (${eval.quarantineReason})."
+                    eval.shouldQuarantine && !latest.isQuarantined ->
+                        "${latest.host}:${latest.port} karantinaya alındı: ${eval.quarantineReason}"
+                    else -> "${latest.name}: ${result.detail}"
+                }
             }
         } finally {
             probeRegistry.release(profile.id)
@@ -894,6 +1074,9 @@ class GoatXrViewModel @JvmOverloads constructor(
 
     // --- Free Proxy API (ProxyScrape + Custom API Manager) & Auto-Ping ---
     fun refreshAllProxyProviders(forceRefresh: Boolean = true) {
+        if (_isBusy.value && _loadingSourceIds.value.isNotEmpty()) {
+            return // Duplicate concurrent Refresh All guard
+        }
         cancelProxyAutoPing()
         viewModelScope.launch {
             _isBusy.value = true
@@ -905,56 +1088,93 @@ class GoatXrViewModel @JvmOverloads constructor(
             } else {
                 enabledSources
             }
+            val sourceIds = sources.map { it.id }.toSet()
+            _loadingSourceIds.value = _loadingSourceIds.value + sourceIds
+            _sourceFetchStates.value = _sourceFetchStates.value + sourceIds.associateWith { ProviderFetchState.LOADING }
 
-            val batch = proxyProviderRepo.refreshProviders(sources, forceRefresh = forceRefresh)
-            val now = System.currentTimeMillis()
-            batch.outcomes.forEach { outcome ->
-                val src = sources.firstOrNull { it.id == outcome.sourceId }
-                if (outcome.error == null && !outcome.skippedDueToCooldown) {
-                    db.proxyProfileDao().clearNonFavoriteBySourceUrl(outcome.sourceUrl)
-                }
-                if (src != null && !outcome.skippedDueToCooldown) {
-                    db.apiSourceDao().upsert(
-                        src.copy(
-                            lastFetchedAt = now,
-                            lastStatusMessage = outcome.statusMessage,
-                            lastEntryCount = if (outcome.error == null) outcome.proxies.size else src.lastEntryCount
+            try {
+                val blockedExit = currentBlockedExitCountries()
+                val batch = proxyProviderRepo.refreshProviders(
+                    sources = sources,
+                    forceRefresh = forceRefresh,
+                    blockedExitCountries = blockedExit,
+                    onStateChange = { srcId, st ->
+                        _sourceFetchStates.value = _sourceFetchStates.value + (srcId to st)
+                    }
+                )
+                if (batch.skippedDuplicateBatch) return@launch
+
+                val now = System.currentTimeMillis()
+                val nextStates = _sourceFetchStates.value.toMutableMap()
+                batch.outcomes.forEach { outcome ->
+                    nextStates[outcome.sourceId] = outcome.fetchState
+                    val src = sources.firstOrNull { it.id == outcome.sourceId }
+                    if (outcome.error == null && !outcome.skippedDueToCooldown && !outcome.skippedDuplicateInFlight) {
+                        db.proxyProfileDao().clearNonFavoriteBySourceUrl(outcome.sourceUrl)
+                    }
+                    if (src != null && !outcome.skippedDueToCooldown && !outcome.skippedDuplicateInFlight) {
+                        db.apiSourceDao().upsert(
+                            src.copy(
+                                lastFetchedAt = now,
+                                lastStatusMessage = outcome.statusMessage,
+                                lastEntryCount = if (outcome.error == null) outcome.proxies.size else src.lastEntryCount
+                            )
                         )
-                    )
+                    }
                 }
-            }
-            if (batch.mergedProxies.isNotEmpty()) {
-                db.proxyProfileDao().upsertAll(batch.mergedProxies)
-            }
-            _isBusy.value = false
-            _statusBanner.value = if (batch.failureCount == 0) {
-                "${batch.successCount} kaynaktan ${batch.mergedProxies.size} benzersiz proxy yüklendi"
-            } else {
-                "${batch.successCount} kaynak başarılı, ${batch.failureCount} kaynak başarısız (${batch.mergedProxies.size} proxy)"
+                _sourceFetchStates.value = nextStates
+                if (batch.mergedProxies.isNotEmpty()) {
+                    db.proxyProfileDao().upsertAll(batch.mergedProxies)
+                }
+                val filteredNote = if (batch.filteredBlockedCount > 0) {
+                    " • ${batch.filteredBlockedCount} DE/engelli gizlendi"
+                } else ""
+                _statusBanner.value = if (batch.failureCount == 0) {
+                    "${batch.successCount} kaynaktan ${batch.mergedProxies.size} benzersiz proxy yüklendi$filteredNote"
+                } else {
+                    "${batch.successCount} kaynak başarılı, ${batch.failureCount} kaynak başarısız (${batch.mergedProxies.size} proxy)$filteredNote"
+                }
+            } finally {
+                _loadingSourceIds.value = _loadingSourceIds.value - sourceIds
+                _isBusy.value = false
             }
         }
     }
 
     fun refreshApiSource(source: ApiSourceEntity) {
+        if (source.id in _loadingSourceIds.value) return
         cancelProxyAutoPing()
         viewModelScope.launch {
-            _isBusy.value = true
-            val outcome = proxyProviderRepo.fetchSingleProvider(source)
-            if (outcome.error == null) {
-                db.proxyProfileDao().clearNonFavoriteBySourceUrl(source.url)
-                if (outcome.proxies.isNotEmpty()) {
-                    db.proxyProfileDao().upsertAll(outcome.proxies)
-                }
-            }
-            db.apiSourceDao().upsert(
-                source.copy(
-                    lastFetchedAt = System.currentTimeMillis(),
-                    lastStatusMessage = outcome.statusMessage,
-                    lastEntryCount = if (outcome.error == null) outcome.proxies.size else source.lastEntryCount
+            _loadingSourceIds.value = _loadingSourceIds.value + source.id
+            _sourceFetchStates.value = _sourceFetchStates.value + (source.id to ProviderFetchState.LOADING)
+            try {
+                val blockedExit = currentBlockedExitCountries()
+                val outcome = proxyProviderRepo.fetchSingleProvider(
+                    source = source,
+                    blockedExitCountries = blockedExit,
+                    onStateChange = { srcId, st ->
+                        _sourceFetchStates.value = _sourceFetchStates.value + (srcId to st)
+                    }
                 )
-            )
-            _isBusy.value = false
-            _statusBanner.value = "${source.name}: ${outcome.statusMessage}"
+                if (outcome.skippedDuplicateInFlight) return@launch
+                if (outcome.error == null) {
+                    db.proxyProfileDao().clearNonFavoriteBySourceUrl(source.url)
+                    if (outcome.proxies.isNotEmpty()) {
+                        db.proxyProfileDao().upsertAll(outcome.proxies)
+                    }
+                }
+                _sourceFetchStates.value = _sourceFetchStates.value + (source.id to outcome.fetchState)
+                db.apiSourceDao().upsert(
+                    source.copy(
+                        lastFetchedAt = System.currentTimeMillis(),
+                        lastStatusMessage = outcome.statusMessage,
+                        lastEntryCount = if (outcome.error == null) outcome.proxies.size else source.lastEntryCount
+                    )
+                )
+                _statusBanner.value = "${source.name}: ${outcome.statusMessage}"
+            } finally {
+                _loadingSourceIds.value = _loadingSourceIds.value - source.id
+            }
         }
     }
 
@@ -1008,12 +1228,36 @@ class GoatXrViewModel @JvmOverloads constructor(
                                             VerificationStatus.UNAVAILABLE.name
                                         else -> latest.verificationStatus
                                     }
+                                    val eval = com.example.data.model.QuarantinePolicy.evaluateProbe(
+                                        current = latest,
+                                        verificationStatus = when (ping.pingState) {
+                                            ProxyPingState.REACHABLE -> VerificationStatus.PORT_REACHABLE
+                                            ProxyPingState.TIMEOUT, ProxyPingState.FAILED -> VerificationStatus.UNAVAILABLE
+                                            else -> VerificationStatus.UNCHECKED
+                                        },
+                                        errorCategory = when (ping.pingState) {
+                                            ProxyPingState.TIMEOUT -> ConnectionErrorCategory.CONNECTION_TIMEOUT
+                                            ProxyPingState.FAILED -> ConnectionErrorCategory.PROXY_UNAVAILABLE
+                                            else -> null
+                                        },
+                                        latencyMs = ping.latencyMs,
+                                        detail = ping.detail,
+                                        tcpOnlyProbe = true
+                                    )
                                     db.proxyProfileDao().upsert(
                                         latest.copy(
                                             pingState = ping.pingState.name,
                                             latencyMs = ping.latencyMs,
+                                            tcpLatencyMs = ping.latencyMs ?: latest.tcpLatencyMs,
                                             networkStatus = nextNet,
                                             verificationStatus = nextVerification,
+                                            healthStatus = eval.nextHealthStatus.name,
+                                            isQuarantined = eval.shouldQuarantine,
+                                            quarantineCategory = eval.quarantineCategory?.name.orEmpty(),
+                                            quarantineReason = eval.quarantineReason,
+                                            failureCount = eval.nextFailureCount,
+                                            lastFailureAt = eval.lastFailureAt,
+                                            lastSuccessAt = eval.lastSuccessAt,
                                             lastTestedAt = System.currentTimeMillis()
                                         )
                                     )

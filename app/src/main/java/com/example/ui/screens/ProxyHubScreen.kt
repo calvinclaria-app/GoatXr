@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ApiSourceEntity
 import com.example.data.local.ImportHistoryEntity
@@ -20,6 +22,8 @@ import com.example.data.local.MTProtoProfileEntity
 import com.example.data.local.ProxyProfileEntity
 import com.example.data.local.WebshareAccountEntity
 import com.example.data.model.ImportPreviewResult
+import com.example.data.remote.GeoPolicyConfig
+import com.example.data.remote.ProviderFetchState
 import com.example.i18n.LocalGoatStrings
 import com.example.ui.viewmodel.CommunityUiState
 import com.google.firebase.auth.FirebaseUser
@@ -30,6 +34,7 @@ enum class ProxyHubTab {
     MTPROTO,
     WEBSHARE,
     IMPORT_EXPORT,
+    QUARANTINE,
     COMMUNITY
 }
 
@@ -47,7 +52,11 @@ fun ProxyHubScreen(
     currentUser: FirebaseUser?,
     testingIds: Set<String>,
     pingingIds: Set<String>,
+    loadingSourceIds: Set<String> = emptySet(),
+    sourceFetchStates: Map<String, ProviderFetchState> = emptyMap(),
+    blockedExitCountries: List<String> = GeoPolicyConfig.DEFAULT_BLOCKED_EXIT,
     isBusy: Boolean,
+    onTabSelected: (ProxyHubTab) -> Unit = {},
     onConnectProxy: (ProxyProfileEntity) -> Unit,
     onTestProxy: (ProxyProfileEntity) -> Unit,
     onStartAutoPing: (List<ProxyProfileEntity>) -> Unit,
@@ -92,11 +101,21 @@ fun ProxyHubScreen(
     onRateCommunity: (String, Int) -> Unit,
     onReportCommunity: (String, String, String, Long) -> Unit,
     onToggleCommunityFavorite: (String, Boolean) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onRetestQuarantined: (ProxyProfileEntity) -> Unit = onTestProxy,
+    onRestoreQuarantined: (ProxyProfileEntity) -> Unit = onTestProxy,
+    onSelectBestVerified: () -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
-    var selectedTabIndex by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.ordinal) }
+    var selectedTabIndex by rememberSaveable { mutableIntStateOf(initialTab.ordinal) }
+    androidx.compose.runtime.LaunchedEffect(initialTab) {
+        selectedTabIndex = initialTab.ordinal
+    }
     val tabs = ProxyHubTab.entries
+
+    val quarantinedProxies = proxies.filter {
+        it.isQuarantined || it.healthStatus == com.example.data.model.ProxyHealthStatus.QUARANTINED.name
+    }
 
     fun tabTitle(tab: ProxyHubTab): String = when (tab) {
         ProxyHubTab.FREE_PROXY -> strings.proxyTabFree
@@ -104,6 +123,10 @@ fun ProxyHubScreen(
         ProxyHubTab.MTPROTO -> strings.proxyTabMtproto
         ProxyHubTab.WEBSHARE -> strings.proxyTabWebshare
         ProxyHubTab.IMPORT_EXPORT -> strings.proxyTabImportExport
+        ProxyHubTab.QUARANTINE -> {
+            val base = com.example.data.model.ProxyQuarantineConstants.QUARANTINE_TITLE_TR
+            if (quarantinedProxies.isNotEmpty()) "$base (${quarantinedProxies.size})" else base
+        }
         ProxyHubTab.COMMUNITY -> strings.proxyTabCommunity
     }
 
@@ -111,23 +134,45 @@ fun ProxyHubScreen(
         ScrollableTabRow(
             selectedTabIndex = selectedTabIndex,
             edgePadding = 12.dp,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp)
+                .testTag("proxy_hub_tab_row")
         ) {
             tabs.forEachIndexed { index, tab ->
                 Tab(
                     selected = selectedTabIndex == index,
-                    onClick = { selectedTabIndex = index },
-                    text = { Text(tabTitle(tab), modifier = Modifier.padding(horizontal = 4.dp)) }
+                    onClick = {
+                        selectedTabIndex = index
+                        onTabSelected(tab)
+                    },
+                    modifier = Modifier.testTag("proxy_tab_${tab.name.lowercase()}"),
+                    text = {
+                        Text(
+                            text = tabTitle(tab),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 )
             }
         }
 
         when (tabs[selectedTabIndex]) {
             ProxyHubTab.FREE_PROXY -> FreeProxyTab(
-                proxies = proxies.filter { it.sourceType == "FREE_PROXY_API" },
+                proxies = proxies.filter {
+                    it.sourceType == "FREE_PROXY_API" &&
+                        !it.isQuarantined &&
+                        it.healthStatus != com.example.data.model.ProxyHealthStatus.QUARANTINED.name &&
+                        !com.example.data.remote.GeoAccessService.isCountryBlocked(it.countryCode, blockedExitCountries)
+                },
                 apiSources = apiSources,
                 testingIds = testingIds,
                 pingingIds = pingingIds,
+                loadingSourceIds = loadingSourceIds,
+                sourceFetchStates = sourceFetchStates,
                 isBusy = isBusy,
                 onRefreshAllProviders = onRefreshAllProviders,
                 onRefreshSource = onRefreshApiSource,
@@ -135,12 +180,23 @@ fun ProxyHubScreen(
                 onCancelAutoPing = onCancelAutoPing,
                 onTestProxy = onTestProxy,
                 onConnectProxy = onConnectProxy,
-                onToggleFavorite = onToggleFavoriteProxy
+                onToggleFavorite = onToggleFavoriteProxy,
+                quarantinedCount = quarantinedProxies.size,
+                onOpenQuarantine = {
+                    selectedTabIndex = ProxyHubTab.QUARANTINE.ordinal
+                    onTabSelected(ProxyHubTab.QUARANTINE)
+                },
+                onOpenManualImport = {
+                    selectedTabIndex = ProxyHubTab.IMPORT_EXPORT.ordinal
+                    onTabSelected(ProxyHubTab.IMPORT_EXPORT)
+                },
+                onSelectBestVerified = onSelectBestVerified
             )
             ProxyHubTab.MANUAL -> ManualProfilesTab(
                 proxies = proxies.filter { it.sourceType == "USER_OWNED" || it.sourceType == "IMPORTED" || it.sourceType == "COMMUNITY" },
                 testingIds = testingIds,
                 pingingIds = pingingIds,
+                blockedExitCountries = blockedExitCountries,
                 onSave = onSaveManualProxy,
                 onDuplicate = onDuplicateProxy,
                 onDelete = onDeleteProxy,
@@ -186,6 +242,13 @@ fun ProxyHubScreen(
                 onCommitImport = onCommitImport,
                 onClearPreview = onClearImportPreview,
                 onShowMessage = onShowMessage
+            )
+            ProxyHubTab.QUARANTINE -> QuarantineCenterScreen(
+                quarantinedProxies = quarantinedProxies,
+                testingIds = testingIds,
+                onTestAgain = onRetestQuarantined,
+                onRestoreRequest = onRestoreQuarantined,
+                onDeletePermanently = onDeleteProxy
             )
             ProxyHubTab.COMMUNITY -> GoatXrCommunityTab(
                 communityState = communityState,

@@ -33,7 +33,19 @@ data class ProxyProfileEntity(
     val lastTestedAt: Long? = null,
     val favorite: Boolean = false,
     val lastUsedAt: Long? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    // V14 Smart Quarantine & Multi-Stage Latency Metrics
+    val healthStatus: String = "UNTESTED",
+    val isQuarantined: Boolean = false,
+    val quarantineCategory: String = "",
+    val quarantineReason: String = "",
+    val failureCount: Int = 0,
+    val lastFailureAt: Long? = null,
+    val lastSuccessAt: Long? = null,
+    val tcpLatencyMs: Int? = null,
+    val handshakeDurationMs: Int? = null,
+    val tunnelEstablishMs: Int? = null,
+    val endToEndResponseMs: Int? = null
 )
 
 @Entity(tableName = "vpn_profiles")

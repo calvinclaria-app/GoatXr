@@ -756,7 +756,21 @@ class GoatXrVpnService : VpnService() {
             processor.start(serviceScope)
         }
 
-        // Step 2: Protected remote proxy handshake verification now runs AFTER TUN establishment with FD pre-alloc
+        // Step 2: Protected remote proxy authentication / handshake verification runs AFTER TUN establishment
+        _telemetryState.value = _telemetryState.value.copy(
+            state = if (proxy.username.isNotBlank() || proxy.sock4UserId.isNotBlank()) {
+                ConnectionState.AUTHENTICATING
+            } else {
+                ConnectionState.HANDSHAKE_VERIFICATION
+            },
+            tunnelVerificationStage = "UPSTREAM_PROXY_HANDSHAKE",
+            statusDetail = if (lang == AppLanguage.TR) {
+                "Uzak sunucu el sıkışması doğrulanıyor (${proxy.host}:${proxy.port})"
+            } else {
+                "Verifying upstream proxy handshake (${proxy.host}:${proxy.port})"
+            }
+        )
+        val tunnelStartWallMs = System.currentTimeMillis()
         val probe = ProxyTester.testProxy(
             profile = proxy,
             socketProtector = { socket -> protectTracked(socket, stage = "UPSTREAM_PROXY_HANDSHAKE") },
@@ -765,11 +779,30 @@ class GoatXrVpnService : VpnService() {
             retryCount = prefs.retryCount,
             retryDelayMs = prefs.retryDelayMs
         )
+        val probeEval = com.example.data.model.QuarantinePolicy.evaluateProbe(
+            current = proxy,
+            verificationStatus = probe.status,
+            errorCategory = probe.errorCategory,
+            latencyMs = probe.latencyMs,
+            detail = probe.detail,
+            tcpOnlyProbe = false,
+            nowMs = System.currentTimeMillis()
+        )
         db.proxyProfileDao().upsert(
             proxy.copy(
                 verificationStatus = probe.status.name,
                 networkStatus = probe.networkStatus.name,
                 latencyMs = probe.latencyMs,
+                tcpLatencyMs = probe.tcpLatencyMs ?: proxy.tcpLatencyMs,
+                handshakeDurationMs = probe.handshakeDurationMs ?: proxy.handshakeDurationMs,
+                endToEndResponseMs = probe.endToEndResponseMs ?: proxy.endToEndResponseMs,
+                healthStatus = probeEval.nextHealthStatus.name,
+                isQuarantined = probeEval.shouldQuarantine,
+                quarantineCategory = probeEval.quarantineCategory?.name.orEmpty(),
+                quarantineReason = probeEval.quarantineReason,
+                failureCount = probeEval.nextFailureCount,
+                lastFailureAt = probeEval.lastFailureAt,
+                lastSuccessAt = probeEval.lastSuccessAt,
                 lastTestedAt = System.currentTimeMillis()
             )
         )
@@ -796,6 +829,15 @@ class GoatXrVpnService : VpnService() {
         }
 
         // Step 3: Verify exit IP & exit country through protected socket proxy path.
+        _telemetryState.value = _telemetryState.value.copy(
+            state = ConnectionState.HANDSHAKE_VERIFICATION,
+            tunnelVerificationStage = "EXIT_IP_CHECK",
+            statusDetail = if (lang == AppLanguage.TR) {
+                "Çıkış IP adresi ve ülke politikası doğrulanıyor..."
+            } else {
+                "Verifying exit IP and country policy..."
+            }
+        )
         // If socket protection fails or exit country is restricted, fail hard;
         // if external echo endpoints are merely unreachable after handshake succeeded, enter honest CONNECTED (exit IP unverified).
         val ipCheck = IpCheckService.fetchExitIpViaProxy(
@@ -862,6 +904,11 @@ class GoatXrVpnService : VpnService() {
         val resolvedCountryName = exitInfo?.countryName?.ifBlank { proxy.countryName } ?: proxy.countryName
         val resolvedCity = exitInfo?.city?.ifBlank { proxy.city } ?: proxy.city
 
+        val tunnelEstablishElapsed = (System.currentTimeMillis() - tunnelStartWallMs).toInt().coerceAtLeast(1)
+        val tunnelEval = com.example.data.model.QuarantinePolicy.evaluateTunnelVerified(
+            current = proxy,
+            nowMs = sessionStartMs
+        )
         db.proxyProfileDao().upsert(
             proxy.copy(
                 verificationStatus = VerificationStatus.TUNNEL_VERIFIED.name,
@@ -869,6 +916,16 @@ class GoatXrVpnService : VpnService() {
                 countryCode = resolvedCountryCode,
                 countryName = resolvedCountryName,
                 city = resolvedCity,
+                tcpLatencyMs = probe.tcpLatencyMs ?: proxy.tcpLatencyMs,
+                handshakeDurationMs = probe.handshakeDurationMs ?: proxy.handshakeDurationMs,
+                tunnelEstablishMs = tunnelEstablishElapsed,
+                endToEndResponseMs = probe.endToEndResponseMs ?: tunnelEstablishElapsed,
+                healthStatus = tunnelEval.nextHealthStatus.name,
+                isQuarantined = false,
+                quarantineCategory = "",
+                quarantineReason = "",
+                failureCount = 0,
+                lastSuccessAt = sessionStartMs,
                 lastUsedAt = sessionStartMs,
                 lastTestedAt = sessionStartMs
             )
@@ -1018,16 +1075,23 @@ class GoatXrVpnService : VpnService() {
         if (lifecycleState != VpnServiceLifecycleState.REVOKED && lifecycleState != VpnServiceLifecycleState.DESTROYED) {
             lifecycleState = VpnServiceLifecycleState.IDLE
         }
+        val resolvedFailureState = when {
+            isExitRestriction -> ConnectionState.PROFILE_BLOCKED
+            category == ConnectionErrorCategory.COUNTRY_ACCESS_RESTRICTION -> ConnectionState.REGION_RESTRICTED
+            else -> ConnectionState.CONNECTION_FAILED
+        }
         _telemetryState.value = ConnectionTelemetry(
-            state = ConnectionState.CONNECTION_ERROR,
+            state = resolvedFailureState,
             activeProfileId = profileId,
             activeProfileName = profileName,
             protocol = protocol,
             serverHost = host,
             serverPort = port,
+            countryCode = if (isExitRestriction && detail.length == 2) detail.uppercase() else "",
             statusDetail = category.localizedExplanation(language, detail, isExitRestriction),
             errorCategory = category,
             isExitCountryRestriction = isExitRestriction,
+            selectedServerBlocked = isExitRestriction,
             isPartialRelay = false,
             exitIpVerified = false
         )
@@ -1346,6 +1410,23 @@ class GoatXrVpnService : VpnService() {
                 action = ACTION_PROTECT_SELF_CHECK
             }
             context.startService(intent)
+        }
+
+        fun publishUiState(telemetry: ConnectionTelemetry) {
+            if (_telemetryState.value.state != ConnectionState.CONNECTED) {
+                _telemetryState.value = telemetry
+            }
+        }
+
+        fun resetFailureState(hasSelectedServer: Boolean) {
+            val current = _telemetryState.value
+            if (current.state.isFailure || current.state == ConnectionState.SCANNING) {
+                _telemetryState.value = ConnectionTelemetry(
+                    state = if (hasSelectedServer) ConnectionState.SERVER_SELECTED else ConnectionState.DISCONNECTED,
+                    activeProfileId = if (hasSelectedServer) current.activeProfileId else null,
+                    activeProfileName = if (hasSelectedServer) current.activeProfileName else "No Server Selected"
+                )
+            }
         }
     }
 }

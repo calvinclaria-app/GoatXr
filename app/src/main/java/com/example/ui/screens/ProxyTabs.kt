@@ -114,6 +114,8 @@ fun FreeProxyTab(
     apiSources: List<ApiSourceEntity>,
     testingIds: Set<String>,
     pingingIds: Set<String>,
+    loadingSourceIds: Set<String> = emptySet(),
+    sourceFetchStates: Map<String, com.example.data.remote.ProviderFetchState> = emptyMap(),
     isBusy: Boolean,
     onRefreshAllProviders: () -> Unit,
     onRefreshSource: (ApiSourceEntity) -> Unit,
@@ -121,7 +123,11 @@ fun FreeProxyTab(
     onCancelAutoPing: () -> Unit,
     onTestProxy: (ProxyProfileEntity) -> Unit,
     onConnectProxy: (ProxyProfileEntity) -> Unit,
-    onToggleFavorite: (ProxyProfileEntity) -> Unit
+    onToggleFavorite: (ProxyProfileEntity) -> Unit,
+    quarantinedCount: Int = 0,
+    onOpenQuarantine: () -> Unit = {},
+    onOpenManualImport: () -> Unit = {},
+    onSelectBestVerified: () -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
     val tokens = LocalGoatTokens.current
@@ -258,15 +264,37 @@ fun FreeProxyTab(
                     Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         apiSources.forEach { src ->
-                            val hasError = src.lastStatusMessage.startsWith("HTTP ") ||
+                            val fetchState = sourceFetchStates[src.id]
+                            val isSourceLoading = src.id in loadingSourceIds ||
+                                fetchState == com.example.data.remote.ProviderFetchState.LOADING ||
+                                fetchState == com.example.data.remote.ProviderFetchState.RETRYING
+                            val isRetrying = fetchState == com.example.data.remote.ProviderFetchState.RETRYING
+                            val isPartial = fetchState == com.example.data.remote.ProviderFetchState.PARTIALLY_LOADED
+                            val hasError = fetchState == com.example.data.remote.ProviderFetchState.FAILED ||
+                                src.lastStatusMessage.startsWith("HTTP ") ||
                                 src.lastStatusMessage.startsWith("Hata") ||
+                                src.lastStatusMessage.startsWith("TLS ") ||
+                                src.lastStatusMessage.startsWith("İçerik ") ||
                                 src.lastStatusMessage.startsWith("Zaman") ||
                                 src.lastStatusMessage.startsWith("Engellendi")
                             val badgeColor = when {
                                 !src.enabled -> AmberWarn
+                                isRetrying -> AmberWarn
+                                isSourceLoading -> CyanElectric
                                 hasError -> CrimsonAlert
-                                src.lastEntryCount > 0 -> EmeraldSafe
+                                isPartial -> AmberWarn
+                                fetchState == com.example.data.remote.ProviderFetchState.LOADED ||
+                                    fetchState == com.example.data.remote.ProviderFetchState.CONNECTED ||
+                                    src.lastEntryCount > 0 -> EmeraldSafe
                                 else -> CyanElectric
+                            }
+                            val statusLabel = when {
+                                isRetrying -> "Yeniden Deneniyor..."
+                                isSourceLoading -> "Yükleniyor..."
+                                isPartial -> "Kısmen Yüklendi • ${src.lastStatusMessage}"
+                                fetchState != null && fetchState != com.example.data.remote.ProviderFetchState.IDLE ->
+                                    "${fetchState.labelTr} • ${src.lastStatusMessage}"
+                                else -> src.lastStatusMessage
                             }
                             Row(
                                 modifier = Modifier
@@ -276,12 +304,20 @@ fun FreeProxyTab(
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(badgeColor)
-                                )
+                                if (isSourceLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 1.8.dp,
+                                        color = CyanElectric
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(badgeColor)
+                                    )
+                                }
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -292,10 +328,10 @@ fun FreeProxyTab(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = src.lastStatusMessage,
+                                        text = statusLabel,
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                        color = if (hasError) CrimsonAlert else tokens.cardSecondaryContentColor,
-                                        maxLines = 1,
+                                        color = if (hasError && !isSourceLoading) CrimsonAlert else if (isPartial || isRetrying) AmberWarn else tokens.cardSecondaryContentColor,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -304,7 +340,8 @@ fun FreeProxyTab(
                                         onCancelAutoPing()
                                         onRefreshSource(src)
                                     },
-                                    enabled = !isBusy
+                                    enabled = !isSourceLoading && !isBusy,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Text(strings.proxyRefreshSingle, style = MaterialTheme.typography.labelSmall)
                                 }
@@ -348,8 +385,43 @@ fun FreeProxyTab(
                         FilterChip(
                             selected = usabilityFilter == uf,
                             onClick = { usabilityFilter = uf },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenQuarantine,
+                            label = {
+                                Text(
+                                    "Karantina ($quarantinedCount)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (quarantinedCount > 0) CrimsonAlert else tokens.cardSecondaryContentColor
+                                )
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("proxy_open_quarantine_chip")
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onSelectBestVerified,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("smart_select_best_verified_button")
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("En İyi Doğrulanmışı Seç", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
                     }
                 }
 
@@ -390,16 +462,81 @@ fun FreeProxyTab(
             }
         }
 
-        if (filteredProxies.isEmpty()) {
+        val hasVerifiedAvailable = filteredProxies.any { p ->
+            val h = com.example.data.model.QuarantinePolicy.effectiveHealthStatus(p)
+            h.isVerifiedUsable
+        }
+        if (filteredProxies.isEmpty() || (usabilityFilter == ProxyUsabilityFilter.PROTOCOL_VERIFIED && !hasVerifiedAvailable)) {
             item {
-                GoatGlassCard(modifier = Modifier.widthIn(max = 680.dp)) {
-                    Text(strings.proxyEmptyTitle, style = MaterialTheme.typography.titleMedium)
+                GoatGlassCard(
+                    modifier = Modifier
+                        .widthIn(max = 680.dp)
+                        .testTag("no_verified_server_card"),
+                    highlightBorder = AmberWarn.copy(alpha = 0.45f)
+                ) {
+                    Text(
+                        text = com.example.data.model.ProxyQuarantineConstants.NO_VERIFIED_SERVER_TR,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.cardContentColor
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = strings.proxyEmptyBody,
+                        text = "Düşük ping tek başına çalışan tünel anlamına gelmez. Sağlayıcıları yenileyin, yeniden tarama başlatın veya manuel profil içe aktarın.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.cardSecondaryContentColor
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onStartAutoPing(proxies) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("empty_state_rescan_button")
+                        ) {
+                            Text("Yeniden Tara", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onCancelAutoPing()
+                                onRefreshAllProviders()
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("empty_state_refresh_providers_button")
+                        ) {
+                            Text("Kaynakları Yenile", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenQuarantine,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("empty_state_open_quarantine_button")
+                        ) {
+                            Text("Karantina ($quarantinedCount)", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenManualImport,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("empty_state_manual_import_button")
+                        ) {
+                            Text("Manuel İçe Aktar", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
         } else {
@@ -423,6 +560,7 @@ fun ManualProfilesTab(
     proxies: List<ProxyProfileEntity>,
     testingIds: Set<String>,
     pingingIds: Set<String>,
+    blockedExitCountries: List<String> = com.example.data.remote.GeoPolicyConfig.DEFAULT_BLOCKED_EXIT,
     onSave: (
         existingId: String?,
         name: String,
@@ -492,11 +630,16 @@ fun ManualProfilesTab(
             }
         } else {
             items(proxies, key = { it.id }) { proxy ->
+                val isBlockedPolicy = com.example.data.remote.GeoAccessService.isCountryBlocked(
+                    proxy.countryCode,
+                    blockedExitCountries
+                )
                 CompactProxyCard(
                     proxy = proxy,
                     strings = strings,
                     isTesting = proxy.id in testingIds,
                     isPinging = proxy.id in pingingIds,
+                    isPolicyBlocked = isBlockedPolicy,
                     onTest = { onTest(proxy) },
                     onConnect = { onConnect(proxy) },
                     onToggleFavorite = { onFavorite(proxy) },
@@ -669,6 +812,7 @@ private fun CompactProxyCard(
     strings: GoatStrings,
     isTesting: Boolean,
     isPinging: Boolean,
+    isPolicyBlocked: Boolean = false,
     onTest: () -> Unit,
     onConnect: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -732,17 +876,23 @@ private fun CompactProxyCard(
         }
     }
 
+    val isQuarantined = proxy.isQuarantined ||
+        proxy.healthStatus == com.example.data.model.ProxyHealthStatus.QUARANTINED.name
+    val connectBlocked = isPolicyBlocked || isQuarantined
+    val isPublicProxy = proxy.sourceType == "FREE_PROXY_API" || proxy.sourceType == "COMMUNITY"
+    val healthStatus = com.example.data.model.QuarantinePolicy.effectiveHealthStatus(proxy)
+
     Surface(
         modifier = Modifier
             .widthIn(max = 680.dp)
             .fillMaxWidth()
             .clip(shape)
-            .clickable(onClick = onConnect)
+            .clickable(enabled = !connectBlocked, onClick = onConnect)
             .testTag("compact_proxy_card_${proxy.id}"),
         shape = shape,
         color = tokens.cardTint,
         contentColor = tokens.cardContentColor,
-        border = BorderStroke(1.dp, tokens.cardBorder)
+        border = BorderStroke(1.dp, if (connectBlocked) CrimsonAlert.copy(alpha = 0.55f) else tokens.cardBorder)
     ) {
         Column(
             modifier = Modifier
@@ -822,6 +972,14 @@ private fun CompactProxyCard(
                 }
             }
 
+            if (isPolicyBlocked) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = com.example.data.remote.GoatXrPolicyConstants.BLOCKED_EXIT_PROFILE_MESSAGE_TR,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CrimsonAlert
+                )
+            }
             Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -830,11 +988,27 @@ private fun CompactProxyCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    MiniBadge(text = verificationLabel, color = verificationColor)
-                    if (!proxy.anonymity.equals("Unknown", ignoreCase = true) && proxy.anonymity.isNotBlank()) {
+                    if (isQuarantined) {
+                        MiniBadge(text = "KARANTİNADA", color = CrimsonAlert)
+                    } else if (isPolicyBlocked) {
+                        MiniBadge(text = "ENGELLİ (${proxy.countryCode.uppercase()})", color = CrimsonAlert)
+                    } else {
+                        MiniBadge(text = healthStatus.displayLabelTr, color = verificationColor)
+                    }
+                    if (isPublicProxy && !isPolicyBlocked && !isQuarantined) {
+                        MiniBadge(text = "Genel Proxy", color = AmberWarn)
+                    }
+                    val stageMetrics = buildList {
+                        proxy.tcpLatencyMs?.let { add("TCP ${it}ms") }
+                        proxy.handshakeDurationMs?.let { add("HS ${it}ms") }
+                        proxy.endToEndResponseMs?.let { add("E2E ${it}ms") }
+                    }
+                    if (stageMetrics.isNotEmpty()) {
+                        MiniBadge(text = stageMetrics.joinToString(" • "), color = TurquoiseVivid)
+                    } else if (!proxy.anonymity.equals("Unknown", ignoreCase = true) && proxy.anonymity.isNotBlank()) {
                         MiniBadge(text = proxy.anonymity, color = TurquoiseVivid)
                     }
                 }
@@ -842,7 +1016,7 @@ private fun CompactProxyCard(
                     extraActions?.invoke()
                     TextButton(
                         onClick = onTest,
-                        enabled = !isTesting,
+                        enabled = !isTesting && !isPolicyBlocked,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         if (isTesting) {
@@ -855,12 +1029,23 @@ private fun CompactProxyCard(
                     }
                     Button(
                         onClick = onConnect,
+                        enabled = !connectBlocked,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("proxy_connect_button_${proxy.id}")
                     ) {
                         Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(3.dp))
-                        Text(strings.btnConnect, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        Text(
+                            text = when {
+                                isQuarantined -> "Karantinada"
+                                isPolicyBlocked -> "Engelli"
+                                else -> strings.btnConnect
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -930,15 +1115,13 @@ private fun filterAndSortProxies(
                 { !it.favorite }
             )
         )
-        ProxySortOption.VERIFIED_FIRST -> filtered.sortedWith(
-            compareBy<ProxyProfileEntity>(
-                { verificationPriority(it.verificationStatus) },
-                { it.latencyMs ?: Int.MAX_VALUE }
-            )
-        )
+        ProxySortOption.VERIFIED_FIRST -> {
+            com.example.data.model.SmartServerSelector.rankCandidates(filtered).map { it.profile }
+        }
         ProxySortOption.FAVORITES_FIRST -> filtered.sortedWith(
             compareBy<ProxyProfileEntity>(
                 { !it.favorite },
+                { verificationPriority(it.verificationStatus) },
                 { it.latencyMs ?: Int.MAX_VALUE }
             )
         )

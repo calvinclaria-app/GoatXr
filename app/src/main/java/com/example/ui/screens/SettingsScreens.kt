@@ -3,7 +3,11 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -139,6 +143,7 @@ enum class SettingsSubRoute(val title: String, val subtitle: String, val icon: I
     SECURITY("Security & Privacy", "Keystore encryption status, history & cache cleanup", Icons.Rounded.Security),
     ADMIN("Admin Moderation", "Geo access/exit policies, listings & reports", Icons.Rounded.AdminPanelSettings),
     ABOUT("About GoatXr", "Your Network. Your Rules.", Icons.Rounded.Info),
+    ROADMAP_V122("V12.2 Feature Roadmap", "Planned & experimental modules (not yet operational)", Icons.Rounded.Science),
     OPEN_SOURCE("Open Source & Licenses", "Repository license status, release notes & notices", Icons.Rounded.Gavel)
 }
 
@@ -396,6 +401,7 @@ fun SettingsRootScreen(
             SettingsSubRoute.ABOUT -> AboutGoatXrSubScreen(
                 onOpenOpenSource = { onNavigateSubRoute(SettingsSubRoute.OPEN_SOURCE) }
             )
+            SettingsSubRoute.ROADMAP_V122 -> V122RoadmapSubScreen(language = prefs.language)
             SettingsSubRoute.OPEN_SOURCE -> OpenSourceLicensesScreen()
         }
     }
@@ -442,8 +448,14 @@ private fun SettingsHubList(
                 SettingsSubRoute.APP_ICON -> prefs.launcherIcon.localizedLabel(strings)
                 SettingsSubRoute.ACCOUNT -> if (currentUser != null) strings.settingsGoogleLinked else strings.settingsGuestLabel
                 SettingsSubRoute.EXPERIMENTAL_LAB -> if (prefs.experimentalModeEnabled && prefs.experimentalDisclosureAccepted) "ACTIVE" else "STANDARD"
+                SettingsSubRoute.ROADMAP_V122 -> "PLANNED"
                 SettingsSubRoute.ADMIN -> strings.marketTabAdmin
                 else -> null
+            }
+            val badgeColor = when (entry) {
+                SettingsSubRoute.ROADMAP_V122 -> AmberWarn
+                SettingsSubRoute.ACCOUNT -> if (currentUser != null) EmeraldSafe else AmberWarn
+                else -> TurquoiseVivid
             }
             GoatGlassCard(
                 modifier = Modifier
@@ -451,30 +463,134 @@ private fun SettingsHubList(
                     .testTag("settings_item_${entry.name.lowercase()}"),
                 onClick = { onSelectRoute(entry) }
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(entry.icon, contentDescription = title, tint = CyanElectric, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.titleSmall, color = tokens.cardContentColor)
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = tokens.cardSecondaryContentColor
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val stackBadgeBelow = maxWidth < 400.dp || (extra?.length ?: 0) > 12
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier.size(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                entry.icon,
+                                contentDescription = title,
+                                tint = CyanElectric,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = tokens.cardContentColor
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.cardSecondaryContentColor
+                            )
+                            if (extra != null && stackBadgeBelow) {
+                                Spacer(Modifier.height(2.dp))
+                                StatusBadge(text = extra, color = badgeColor)
+                            }
+                        }
+                        if (extra != null && !stackBadgeBelow) {
+                            Spacer(Modifier.width(8.dp))
+                            StatusBadge(text = extra, color = badgeColor)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = tokens.cardSecondaryContentColor,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    if (extra != null) {
-                        StatusBadge(text = extra, color = TurquoiseVivid)
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Icon(
-                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = tokens.cardSecondaryContentColor
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun V122RoadmapSubScreen(language: AppLanguage) {
+    val tokens = LocalGoatTokens.current
+    val isTr = language == AppLanguage.TR
+    val modules = remember { com.example.features.V122FeatureRoadmap.modules }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        item {
+            GoatGlassCard(
+                modifier = Modifier.widthIn(max = 640.dp),
+                highlightBorder = AmberWarn.copy(alpha = 0.45f)
+            ) {
+                Text(
+                    text = if (isTr) "V12.2 Özellik Uyumluluk Yol Haritası" else "V12.2 Feature Compatibility Roadmap",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.cardContentColor
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isTr) {
+                        "Aşağıdaki modüller mimari sözleşme ve özellik bayrağı olarak hazırlanmıştır. Henüz tamamlanmayan özellikler aktif olarak gösterilmez ve mutlak anonimlik/güvenlik garantisi verilmez."
+                    } else {
+                        "These modules are prepared as architectural contracts and feature flags. Incomplete features are never shown as operational and no absolute anonymity/security guarantee is claimed."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.cardSecondaryContentColor
+                )
+            }
+        }
+        items(modules, key = { it.id }) { module ->
+            val badgeColor = when (module.status) {
+                com.example.features.FeatureAvailabilityStatus.AVAILABLE -> EmeraldSafe
+                com.example.features.FeatureAvailabilityStatus.PARTIAL -> CyanElectric
+                com.example.features.FeatureAvailabilityStatus.PLANNED -> AmberWarn
+            }
+            GoatGlassCard(
+                modifier = Modifier
+                    .widthIn(max = 640.dp)
+                    .testTag("roadmap_module_${module.id}")
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = module.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = tokens.cardContentColor
+                    )
+                    StatusBadge(
+                        text = if (isTr) module.status.badgeTr else module.status.badgeEn,
+                        color = badgeColor
                     )
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (isTr) module.descriptionTr else module.descriptionEn,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.cardContentColor
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isTr) module.limitationNoteTr else module.limitationNoteEn,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.cardSecondaryContentColor
+                )
             }
         }
     }
