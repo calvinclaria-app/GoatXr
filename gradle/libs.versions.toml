@@ -47,6 +47,7 @@ commonsNet = "3.11.1"
 mariadbClient = "2.7.12"
 postgresql = "42.2.27.jre7"
 mongodbSync = "4.11.5"
+wireguardTunnel = "1.0.20230427"
 
 
 [libraries]
@@ -109,6 +110,7 @@ commons-net = { group = "commons-net", name = "commons-net", version.ref = "comm
 mariadb-java-client = { group = "org.mariadb.jdbc", name = "mariadb-java-client", version.ref = "mariadbClient" }
 postgresql-jdbc = { group = "org.postgresql", name = "postgresql", version.ref = "postgresql" }
 mongodb-driver-sync = { group = "org.mongodb", name = "mongodb-driver-sync", version.ref = "mongodbSync" }
+wireguard-tunnel = { group = "com.wireguard.android", name = "tunnel", version.ref = "wireguardTunnel" }
 
 
 [plugins]

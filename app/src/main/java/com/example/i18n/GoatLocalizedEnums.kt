@@ -266,6 +266,7 @@ fun SettingsSubRoute.localizedTitle(strings: GoatStrings): String = when (this) 
     SettingsSubRoute.ADVANCED_PING -> if (isTr(strings)) "Gelişmiş Ping Laboratuvarı" else "Advanced Ping Lab"
     SettingsSubRoute.GAMING_MESH -> "Goat Gaming Mesh"
     SettingsSubRoute.GOAT_HOST -> "Goat Host Mode"
+    SettingsSubRoute.LAN_PORT_SERVER -> "LAN Port Server"
     SettingsSubRoute.ENGINE_HEALTH -> if (isTr(strings)) "Çekirdek Sağlığı & Test" else "Engine Health & Test"
     SettingsSubRoute.AI_ASSISTANT -> if (isTr(strings)) "AI Ağ Asistanı" else "AI Network Assistant"
     SettingsSubRoute.OPEN_SOURCE -> strings.setRouteOpenSourceTitle
@@ -295,6 +296,7 @@ fun SettingsSubRoute.localizedSubtitle(strings: GoatStrings): String = when (thi
     SettingsSubRoute.ADVANCED_PING -> if (isTr(strings)) "Gerçek TCP, HTTP/HTTPS, ICMP ve SOCKS ölçümleri + CSV/JSON" else "Real TCP, HTTP/HTTPS, ICMP & SOCKS probes + CSV/JSON"
     SettingsSubRoute.GAMING_MESH -> if (isTr(strings)) "Yetkili arkadaşlar için özel sanal oyun odaları" else "Private virtual gaming rooms for authorized peers"
     SettingsSubRoute.GOAT_HOST -> if (isTr(strings)) "Kimlik doğrulamalı özel yerel proxy/röle sunucusu" else "Authenticated private local proxy/relay server"
+    SettingsSubRoute.LAN_PORT_SERVER -> if (isTr(strings)) "Minecraft Bedrock/Java ve özel oyunlar için özel ağ" else "Private mesh host/join for Minecraft & compatible games"
     SettingsSubRoute.ENGINE_HEALTH -> if (isTr(strings)) "CORE_NOT_FOUND analizi, ABI, modlar ve uç nokta testi" else "CORE_NOT_FOUND diagnosis, ABIs, modes & endpoint test"
     SettingsSubRoute.AI_ASSISTANT -> if (isTr(strings)) "Gemini destekli maskelenmiş ağ tanı asistanı" else "Gemini-powered redacted network diagnostics assistant"
     SettingsSubRoute.OPEN_SOURCE -> strings.setRouteOpenSourceSub

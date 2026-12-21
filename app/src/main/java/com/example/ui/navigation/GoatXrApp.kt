@@ -64,6 +64,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.BuildConfig
 import com.example.data.model.ConnectionState
 import com.example.data.model.DiagnosticRecoveryAction
+import com.example.data.model.GoatStarterProfiles
 import com.example.data.remote.GeoPolicyConfig
 import com.example.data.remote.GeoPolicyDecision
 import com.example.data.remote.GoatXrPolicyConstants
@@ -172,6 +173,8 @@ fun GoatXrApp(
     var proxyHubTab by rememberSaveable { mutableStateOf(ProxyHubTab.FREE_PROXY) }
     var settingsSubRoute by rememberSaveable { mutableStateOf(SettingsSubRoute.HUB) }
     var showBootSplash by rememberSaveable { mutableStateOf(true) }
+    var starterRiskAcknowledged by rememberSaveable { mutableStateOf(false) }
+    var pendingStarterCandidateId by remember { mutableStateOf<String?>(null) }
 
     var pendingConnectAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -460,14 +463,26 @@ fun GoatXrApp(
                                             )
                                         }
                                         prefs.activeProfileId.isNullOrBlank() -> {
-                                            viewModel.showMessage(
-                                                if (prefs.language == AppLanguage.TR) {
-                                                    GoatXrPolicyConstants.NO_SERVER_SELECTED_MESSAGE_TR
-                                                } else {
-                                                    strings.msgSelectProfileFirst
-                                                }
+                                            val candidate = GoatStarterProfiles.selectBestAutoConnectCandidate(
+                                                profiles = proxies.ifEmpty { GoatStarterProfiles.buildDefaults() },
+                                                blockedCountries = currentPolicy.blockedExitCountries.toSet()
                                             )
-                                            currentTab = MainDestination.PROXY
+                                            if (candidate != null) {
+                                                if (GoatStarterProfiles.isStarterProfile(candidate.id) && !starterRiskAcknowledged) {
+                                                    pendingStarterCandidateId = candidate.id
+                                                } else {
+                                                    viewModel.selectProfile(candidate.id, "PROXY")
+                                                    launchWithVpnPermission {
+                                                        viewModel.connectProfileDirectly(context, candidate.id, "PROXY")
+                                                    }
+                                                }
+                                            } else {
+                                                viewModel.showMessage(GoatStarterProfiles.STARTER_WARNING_TR)
+                                                currentTab = MainDestination.PROXY
+                                            }
+                                        }
+                                        GoatStarterProfiles.isStarterProfile(prefs.activeProfileId) && !starterRiskAcknowledged -> {
+                                            pendingStarterCandidateId = prefs.activeProfileId
                                         }
                                         else -> launchWithVpnPermission { viewModel.connectSelected(context) }
                                     }
@@ -845,6 +860,34 @@ fun GoatXrApp(
                 }
             }
         }
+    }
+
+    if (pendingStarterCandidateId != null) {
+        val cid = pendingStarterCandidateId!!
+        AlertDialog(
+            onDismissRequest = { pendingStarterCandidateId = null },
+            title = { Text("Herkese Açık Başlangıç Sunucusu Uyarısı") },
+            text = {
+                Text(
+                    "${GoatStarterProfiles.STARTER_WARNING_TR}\n\n${GoatStarterProfiles.PUBLIC_PROXY_RISK_DISCLOSURE_TR}"
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    starterRiskAcknowledged = true
+                    pendingStarterCandidateId = null
+                    viewModel.selectProfile(cid, "PROXY")
+                    launchWithVpnPermission {
+                        viewModel.connectProfileDirectly(context, cid, "PROXY")
+                    }
+                }) { Text("Riskleri Kabul Ediyorum") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingStarterCandidateId = null }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
     }
 
     if (showBootSplash) {

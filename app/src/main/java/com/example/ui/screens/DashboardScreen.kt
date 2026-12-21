@@ -95,6 +95,7 @@ import com.example.ui.components.CircularFlagBadge
 import com.example.ui.components.ConnectionFailureCard
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.GoatXrLogo
+import com.example.ui.components.IosConnectionSwitch
 import com.example.ui.components.LiveConnectionReportCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
@@ -160,13 +161,13 @@ fun DashboardScreen(
         telemetry.state != ConnectionState.DISCONNECTED -> telemetry.activeProfileName
         selectedProxy != null -> selectedProxy.name
         selectedVpn != null -> selectedVpn.name
-        else -> strings.noServerSelected
+        else -> "GOAT AUTO CONNECT"
     }
     val selectedProtocol = when {
         telemetry.protocol != null -> telemetry.protocol.displayName
         selectedProxy != null -> selectedProxy.protocol
         selectedVpn != null -> selectedVpn.protocol
-        else -> strings.selectProfilePrompt
+        else -> "GOAT AUTO ENGINE"
     }
     val isTunnelConnected = telemetry.state == ConnectionState.CONNECTED
     val isExitVerified = isTunnelConnected && telemetry.exitIpVerified && telemetry.publicIp.isNotBlank()
@@ -223,33 +224,6 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Surface(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable(onClick = onOpenVip)
-                                .testTag("vip_badge_button"),
-                            color = AmberWarn.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.4f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Star,
-                                    contentDescription = "VIP",
-                                    tint = AmberWarn,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = strings.freeTierBadge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = AmberWarn
-                                )
-                            }
-                        }
-
                         IconButton(
                             onClick = onOpenAccount,
                             modifier = Modifier
@@ -313,15 +287,11 @@ fun DashboardScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    AnimatedConnectOrb(
+                    IosConnectionSwitch(
                         state = telemetry.state,
-                        accentColor = stateColor,
-                        animationsEnabled = tokens.config.animationsEnabled,
-                        connectLabel = strings.btnConnect,
-                        disconnectLabel = strings.btnDisconnect,
-                        connectingLabel = strings.btnConnecting,
                         enabled = !isRegionBlocked,
-                        onClick = onToggleConnect
+                        onToggle = onToggleConnect,
+                        stageLabelOverride = if (telemetry.state.isInProgress) telemetry.tunnelVerificationStage.takeIf { it.isNotBlank() } else null
                     )
 
                     Spacer(Modifier.height(14.dp))

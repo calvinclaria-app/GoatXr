@@ -515,6 +515,15 @@ abstract class GoatXrDatabase : RoomDatabase() {
             ) {
                 apiDao.upsert(proxMintSource)
             }
+
+            // V18 Goat Quick Connect starter candidates (always UNVERIFIED, editable & removable)
+            val proxyDao = database.proxyProfileDao()
+            val existingProxyIds = proxyDao.getAllOnce().map { it.id }.toSet()
+            com.example.data.model.GoatStarterProfiles.buildDefaults().forEach { starter ->
+                if (starter.id !in existingProxyIds) {
+                    proxyDao.upsert(starter)
+                }
+            }
         }
     }
 }

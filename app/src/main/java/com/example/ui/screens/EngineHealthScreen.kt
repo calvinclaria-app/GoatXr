@@ -54,6 +54,8 @@ import com.example.vpn.ConnectionEngineMode
 import com.example.vpn.EndpointCompatibilityReport
 import com.example.vpn.EngineHealthManager
 import com.example.vpn.EngineHealthState
+import com.example.vpn.NativeCoreManager
+import com.example.vpn.NativeCoreStatus
 import com.example.vpn.V17AdaptiveConnectionEngine
 import kotlinx.coroutines.launch
 
@@ -67,6 +69,7 @@ fun EngineHealthScreen(
 ) {
     val scope = rememberCoroutineScope()
     val healthSnapshot = remember { EngineHealthManager.inspectAll() }
+    val nativeCores = remember { NativeCoreManager.registry() }
 
     var selectedMode by remember { mutableStateOf(ConnectionEngineMode.FULL_DEVICE_VPN) }
     var testHost by remember { mutableStateOf(initialHost) }
@@ -121,6 +124,40 @@ fun EngineHealthScreen(
                     style = MonoMetricStyle,
                     color = CyanElectric
                 )
+            }
+        }
+
+        // V18 Native Core Manager & GOAT AUTO ENGINE Registry
+        item {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+                Text("GOAT AUTO ENGINE • Yerel Çekirdek Kayıt Defteri", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                nativeCores.forEach { core ->
+                    val statusColor = when (core.status) {
+                        NativeCoreStatus.CORE_READY -> EmeraldSafe
+                        NativeCoreStatus.CORE_MISSING -> AmberWarn
+                        else -> CrimsonAlert
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${core.displayName} (${core.version})",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "${core.detailTr} • Lisans: ${core.licenseName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        StatusBadge(text = core.status.labelTr, color = statusColor)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
             }
         }
 

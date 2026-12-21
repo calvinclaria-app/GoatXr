@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
@@ -153,6 +154,7 @@ enum class SettingsSubRoute(val title: String, val subtitle: String, val icon: I
     ADVANCED_PING("Advanced Ping Lab", "Real TCP, HTTP/HTTPS, ICMP & SOCKS probes + CSV/JSON", Icons.Rounded.Speed),
     GAMING_MESH("Goat Gaming Mesh", "Private virtual gaming rooms for authorized peers", Icons.Rounded.SportsEsports),
     GOAT_HOST("Goat Host Mode", "Authenticated private local proxy/relay server", Icons.Rounded.WifiTethering),
+    LAN_PORT_SERVER("LAN Port Server", "Private mesh host/join for Minecraft & compatible games", Icons.Rounded.Lan),
     ENGINE_HEALTH("Engine Health & Test", "CORE_NOT_FOUND diagnosis, ABIs, modes & endpoint test", Icons.Rounded.Memory),
     AI_ASSISTANT("AI Network Assistant", "Gemini-powered redacted network diagnostics assistant", Icons.Rounded.AutoAwesome),
     OPEN_SOURCE("Open Source & Licenses", "Repository license status, release notes & notices", Icons.Rounded.Gavel)
@@ -422,6 +424,7 @@ fun SettingsRootScreen(
             SettingsSubRoute.ADVANCED_PING -> AdvancedPingLabScreen(onShowMessage = onShowMessage)
             SettingsSubRoute.GAMING_MESH -> GoatGamingMeshScreen(onShowMessage = onShowMessage)
             SettingsSubRoute.GOAT_HOST -> GoatHostScreen(onShowMessage = onShowMessage)
+            SettingsSubRoute.LAN_PORT_SERVER -> LanPortServerScreen(onShowMessage = onShowMessage)
             SettingsSubRoute.ENGINE_HEALTH -> EngineHealthScreen(
                 initialHost = selectedProxy?.host.orEmpty().ifBlank { telemetry.serverHost },
                 initialPort = (selectedProxy?.port ?: telemetry.serverPort.takeIf { it > 0 } ?: 4145).toString(),
@@ -490,7 +493,8 @@ private fun SettingsHubList(
                 SettingsSubRoute.ADVANCED_PING,
                 SettingsSubRoute.GAMING_MESH,
                 SettingsSubRoute.GOAT_HOST -> "V16"
-                SettingsSubRoute.ENGINE_HEALTH -> "V17"
+                SettingsSubRoute.LAN_PORT_SERVER,
+                SettingsSubRoute.ENGINE_HEALTH -> "V18"
                 SettingsSubRoute.AI_ASSISTANT -> "AI"
                 SettingsSubRoute.ADMIN -> strings.marketTabAdmin
                 else -> null

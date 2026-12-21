@@ -1,0 +1,140 @@
+name: GoatXr V18 Android Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_release:
+        description: "Attempt signed release APK when signing secrets exist"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+  push:
+    branches:
+      - release/goatxr-v18
+      - main
+    tags:
+      - "v18*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-v18:
+    name: Test, Lint, Verify Native .so Packaging & Build V18 APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK (valid packages only, no obsolete 'tools')
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          for candidate in \
+            "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+            "${SDK_ROOT}/cmdline-tools/bin/sdkmanager" \
+            "$(command -v sdkmanager || true)"; do
+            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: preinstalled sdkmanager not found" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
+          echo "${SDK_ROOT}/build-tools/36.0.0" >> "$GITHUB_PATH"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/goatxr-v18' }}
+
+      - name: Ensure gradlew is executable
+        run: chmod +x ./gradlew
+
+      - name: Security scan for hardcoded secret keys
+        shell: bash
+        run: |
+          if grep -rnE "(APIIP_ACCESS_KEY|GEMINI_API_KEY)\s*=\s*['\"][^'\"]+['\"]" app/src/main/; then
+            echo "ERROR: Hardcoded secret key detected in Android source!" >&2
+            exit 1
+          fi
+          echo "Security scan passed."
+
+      - name: Run unit & Robolectric tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Run Android Lint (non-blocking report)
+        continue-on-error: true
+        run: ./gradlew :app:lintDebug --no-daemon --console=plain
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: Build Signed Release APK (only when real keystore secrets exist)
+        id: release_apk
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [ "${{ github.event.inputs.build_release }}" = "true" ] && \
+             [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${PWD}/my-upload-key.jks"
+            export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
+            ./gradlew :app:assembleRelease --no-daemon --console=plain
+            rm -f "${PWD}/my-upload-key.jks"
+            echo "signed_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Release signing secrets absent or skipped — debug APK produced only."
+            echo "signed_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify packaged native .so libraries, SHA-256 & V18 build report
+        shell: bash
+        run: |
+          mkdir -p dist-v18
+          cp app/build/outputs/apk/debug/app-debug.apk dist-v18/GoatXr-V18-debug.apk
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk dist-v18/GoatXr-V18-release.apk
+          fi
+          (cd dist-v18 && sha256sum *.apk > SHA256SUMS.txt)
+          {
+            echo "Project: GoatXr V18"
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Ref: ${GITHUB_REF}"
+            echo "Signed Release Built: ${{ steps.release_apk.outputs.signed_release }}"
+            echo "=== APK Checksums ==="
+            cat dist-v18/SHA256SUMS.txt
+            echo "=== Packaged Native .so Libraries in Debug APK ==="
+            (unzip -l dist-v18/GoatXr-V18-debug.apk | grep '\.so$' || echo "No native .so files packaged.")
+          } > dist-v18/build-report-v18.txt
+          cat dist-v18/build-report-v18.txt
+
+      - name: Upload V18 APK, checksums, test & lint reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: goatxr-v18-apk
+          path: |
+            dist-v18/*
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: warn
+          retention-days: 30
