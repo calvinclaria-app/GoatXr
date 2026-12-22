@@ -76,6 +76,7 @@ import com.example.ui.components.GoatXrBootSplash
 import com.example.ui.components.RestrictedRegionBanner
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DatabaseCenterScreen
+import com.example.ui.screens.GoatXrIntroScreen
 import com.example.ui.screens.LocationsScreen
 import com.example.ui.screens.MarketplaceScreen
 import com.example.ui.screens.ProtocolsScreen
@@ -173,6 +174,7 @@ fun GoatXrApp(
     var proxyHubTab by rememberSaveable { mutableStateOf(ProxyHubTab.FREE_PROXY) }
     var settingsSubRoute by rememberSaveable { mutableStateOf(SettingsSubRoute.HUB) }
     var showBootSplash by rememberSaveable { mutableStateOf(true) }
+    var forceReplayIntro by rememberSaveable { mutableStateOf(false) }
     var starterRiskAcknowledged by rememberSaveable { mutableStateOf(false) }
     var pendingStarterCandidateId by remember { mutableStateOf<String?>(null) }
 
@@ -852,7 +854,8 @@ fun GoatXrApp(
                                 onAcceptExperimentalDisclosure = viewModel::acceptExperimentalDisclosureAndEnable,
                                 onUseStandardProxyMode = viewModel::useStandardProxyMode,
                                 onSetSmartFailoverMode = viewModel::setSmartFailoverMode,
-                                onSetSmartFailoverMaxAttempts = viewModel::setSmartFailoverMaxAttempts
+                                onSetSmartFailoverMaxAttempts = viewModel::setSmartFailoverMaxAttempts,
+                                onReplayIntro = { forceReplayIntro = true }
                             )
                         }
                         }
@@ -892,5 +895,12 @@ fun GoatXrApp(
 
     if (showBootSplash) {
         GoatXrBootSplash(onFinished = { showBootSplash = false })
+    } else if (!prefs.introCompleted || forceReplayIntro) {
+        GoatXrIntroScreen(
+            onComplete = {
+                forceReplayIntro = false
+                viewModel.setIntroCompleted(true)
+            }
+        )
     }
 }

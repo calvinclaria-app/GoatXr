@@ -709,7 +709,8 @@ fun SecurityPrivacySubScreen(
 
 @Composable
 fun AboutGoatXrSubScreen(
-    onOpenOpenSource: () -> Unit = {}
+    onOpenOpenSource: () -> Unit = {},
+    onReplayIntro: () -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
     LazyColumn(
@@ -780,6 +781,31 @@ fun AboutGoatXrSubScreen(
                         modifier = Modifier.testTag("about_open_source_button")
                     ) {
                         Text(strings.setRouteOpenSourceTitle)
+                    }
+                }
+            }
+        }
+        item {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("GoatXR Tanıtım", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Üç aşamalı ilk kurulum deneyimini yeniden izle",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = onReplayIntro,
+                        modifier = Modifier.testTag("about_replay_intro_button")
+                    ) {
+                        Text("Tanıtımı İzle")
                     }
                 }
             }

@@ -2,11 +2,12 @@ package com.example.data.remote
 
 import com.example.data.local.ProxyProfileEntity
 import com.example.data.model.CityVisualAsset
+import com.example.data.model.SocketProtectionException
 import com.example.security.KeystoreCryptoManager
+import com.example.vpn.LocalSocksHttpBridge
+import com.example.vpn.UpstreamProxyVariant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.Authenticator
-import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -14,7 +15,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.util.concurrent.TimeUnit
-import javax.net.SocketFactory
+import java.util.concurrent.atomic.AtomicReference
 
 data class PublicIpInfo(
     val ip: String,
@@ -28,7 +29,6 @@ data class PublicIpInfo(
  * Never fabricates IP addresses or locations.
  */
 object IpCheckService {
-    private val socksAuthLock = Any()
 
     suspend fun fetchExitIpViaProxy(
         proxy: ProxyProfileEntity,
@@ -39,112 +39,175 @@ object IpCheckService {
         if (proxy.host.isBlank() || proxy.port !in 1..65535) {
             return@withContext Result.failure(IllegalArgumentException("Invalid proxy host or port."))
         }
-        val javaProxyType = when (proxy.protocol.uppercase()) {
-            "SOCKS5", "SOCKS4" -> Proxy.Type.SOCKS
-            else -> Proxy.Type.HTTP
+        val variant = when (proxy.protocol.uppercase()) {
+            "SOCKS5" -> UpstreamProxyVariant.SOCKS5
+            "SOCKS4" -> UpstreamProxyVariant.SOCKS4A
+            "HTTPS" -> UpstreamProxyVariant.HTTPS
+            else -> UpstreamProxyVariant.HTTP
         }
-        val hasSocksAuth = proxy.username.isNotBlank() && javaProxyType == Proxy.Type.SOCKS
-        if (hasSocksAuth) {
-            synchronized(socksAuthLock) {
-                executeExitIpCheck(proxy, javaProxyType, hasSocksAuth, connectTimeoutMs, readTimeoutMs, socketProtector)
+        val password = KeystoreCryptoManager.decrypt(proxy.encryptedPassword)
+        val protectFailureRef = AtomicReference<SocketProtectionException?>(null)
+
+        val bridge = LocalSocksHttpBridge(
+            upstreamHost = proxy.host,
+            upstreamPort = proxy.port,
+            variant = variant,
+            username = proxy.username,
+            password = password,
+            sock4UserId = proxy.sock4UserId,
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs,
+            relayIdleTimeoutMs = readTimeoutMs.coerceAtLeast(15_000),
+            maxConcurrentClients = 8,
+            socketProtector = { sock ->
+                if (socketProtector == null) {
+                    true
+                } else {
+                    val ok = socketProtector.invoke(sock)
+                    if (!ok) {
+                        protectFailureRef.compareAndSet(
+                            null,
+                            SocketProtectionException(
+                                "VpnService.protect() returned false during EXIT_IP_CHECK (${proxy.protocol.uppercase()} ${proxy.host}:${proxy.port})"
+                            )
+                        )
+                    }
+                    ok
+                }
             }
-        } else {
-            executeExitIpCheck(proxy, javaProxyType, hasSocksAuth, connectTimeoutMs, readTimeoutMs, socketProtector)
+        )
+
+        return@withContext try {
+            val localPort = bridge.start()
+            val localProxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", localPort))
+            val client = OkHttpClient.Builder()
+                .proxy(localProxy)
+                .connectTimeout(connectTimeoutMs.coerceIn(2000, 20000).toLong(), TimeUnit.MILLISECONDS)
+                .readTimeout(readTimeoutMs.coerceIn(2000, 25000).toLong(), TimeUnit.MILLISECONDS)
+                .retryOnConnectionFailure(false)
+                .build()
+
+            val resolved = queryGeoChain(client)
+            val spEx = protectFailureRef.get()
+            if (spEx != null) {
+                Result.failure(spEx)
+            } else if (resolved != null) {
+                Result.success(resolved)
+            } else {
+                Result.failure(IllegalStateException("Exit IP verification endpoints failed through proxy."))
+            }
+        } catch (e: SocketProtectionException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            val spEx = protectFailureRef.get()
+            Result.failure(spEx ?: e)
+        } finally {
+            runCatching { bridge.close() }
         }
     }
 
-    private fun executeExitIpCheck(
-        proxy: ProxyProfileEntity,
-        javaProxyType: Proxy.Type,
-        hasSocksAuth: Boolean,
-        connectTimeoutMs: Int,
-        readTimeoutMs: Int,
-        socketProtector: ((Socket) -> Boolean)?
-    ): Result<PublicIpInfo> {
-        return try {
-            val javaProxy = Proxy(javaProxyType, InetSocketAddress(proxy.host, proxy.port))
-            val password = KeystoreCryptoManager.decrypt(proxy.encryptedPassword)
-
-            val builder = OkHttpClient.Builder()
-                .proxy(javaProxy)
-                .connectTimeout(connectTimeoutMs.coerceIn(2000, 20000).toLong(), TimeUnit.MILLISECONDS)
-                .readTimeout(readTimeoutMs.coerceIn(2000, 25000).toLong(), TimeUnit.MILLISECONDS)
-
-            if (socketProtector != null) {
-                builder.socketFactory(com.example.vpn.ProtectedSocketFactory(socketProtector))
-            }
-
-            if (proxy.username.isNotBlank() && javaProxyType == Proxy.Type.HTTP) {
-                builder.proxyAuthenticator(Authenticator { _, response ->
-                    val credential = Credentials.basic(proxy.username, password)
-                    response.request.newBuilder().header("Proxy-Authorization", credential).build()
-                })
-            }
-
-            if (hasSocksAuth) {
-                java.net.Authenticator.setDefault(object : java.net.Authenticator() {
-                    override fun getPasswordAuthentication(): java.net.PasswordAuthentication {
-                        return java.net.PasswordAuthentication(proxy.username, password.toCharArray())
-                    }
-                })
-            }
-
-            val client = builder.build()
+    private fun queryGeoChain(client: OkHttpClient): PublicIpInfo? {
+        // 1) ipwho.is — generous free GeoIP JSON with no API key
+        runCatching {
             val req = Request.Builder()
-                .url("https://ipapi.co/json/")
-                .header("User-Agent", "GoatXr/5.0")
+                .url("https://ipwho.is/")
+                .header("User-Agent", "GoatXr/8.1")
                 .build()
-
             client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val raw = resp.body?.string()?.take(256 * 1024).orEmpty()
                     val json = JSONObject(raw)
-                    val ip = json.optString("ip")
-                    if (ip.isNotBlank()) {
-                        return Result.success(
-                            PublicIpInfo(
-                                ip = ip,
-                                countryCode = json.optString("country_code", proxy.countryCode).uppercase(),
-                                countryName = json.optString("country_name", proxy.countryName),
-                                city = json.optString("city", proxy.city)
-                            )
+                    val success = json.optBoolean("success", true)
+                    val ip = json.optString("ip").trim()
+                    if (success && ip.isNotBlank()) {
+                        return PublicIpInfo(
+                            ip = ip,
+                            countryCode = normalizeIsoOrEmpty(json.optString("country_code")),
+                            countryName = json.optString("country").trim(),
+                            city = json.optString("city").trim()
                         )
                     }
                 }
             }
+        }
 
-            val fallbackReq = Request.Builder()
-                .url("https://api.ipify.org?format=json")
-                .header("User-Agent", "GoatXr/5.0")
+        // 2) ipapi.co
+        runCatching {
+            val req = Request.Builder()
+                .url("https://ipapi.co/json/")
+                .header("User-Agent", "GoatXr/8.1")
                 .build()
-            client.newCall(fallbackReq).execute().use { resp ->
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val raw = resp.body?.string()?.take(256 * 1024).orEmpty()
+                    val json = JSONObject(raw)
+                    val ip = json.optString("ip").trim()
+                    if (ip.isNotBlank()) {
+                        return PublicIpInfo(
+                            ip = ip,
+                            countryCode = normalizeIsoOrEmpty(json.optString("country_code")),
+                            countryName = json.optString("country_name").trim(),
+                            city = json.optString("city").trim()
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3) api.country.is
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.country.is/")
+                .header("User-Agent", "GoatXr/8.1")
+                .build()
+            client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val raw = resp.body?.string()?.take(64 * 1024).orEmpty()
                     val json = JSONObject(raw)
-                    val ip = json.optString("ip")
+                    val ip = json.optString("ip").trim()
+                    val cc = normalizeIsoOrEmpty(json.optString("country"))
                     if (ip.isNotBlank()) {
-                        return Result.success(
-                            PublicIpInfo(
-                                ip = ip,
-                                countryCode = proxy.countryCode,
-                                countryName = proxy.countryName,
-                                city = proxy.city
-                            )
+                        return PublicIpInfo(
+                            ip = ip,
+                            countryCode = cc,
+                            countryName = "",
+                            city = ""
                         )
                     }
                 }
             }
+        }
 
-            Result.failure(IllegalStateException("Exit IP verification endpoint failed through proxy."))
-        } catch (e: com.example.data.model.SocketProtectionException) {
-            Result.failure(e)
-        } catch (e: Exception) {
-            Result.failure(e)
-        } finally {
-            if (hasSocksAuth) {
-                java.net.Authenticator.setDefault(null)
+        // 4) api.ipify.org (exit IP only — never fabricates unverified country codes)
+        runCatching {
+            val req = Request.Builder()
+                .url("https://api.ipify.org?format=json")
+                .header("User-Agent", "GoatXr/8.1")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val raw = resp.body?.string()?.take(64 * 1024).orEmpty()
+                    val json = JSONObject(raw)
+                    val ip = json.optString("ip").trim()
+                    if (ip.isNotBlank()) {
+                        return PublicIpInfo(
+                            ip = ip,
+                            countryCode = "",
+                            countryName = "",
+                            city = ""
+                        )
+                    }
+                }
             }
         }
+
+        return null
+    }
+
+    private fun normalizeIsoOrEmpty(raw: String?): String {
+        val code = raw?.trim()?.uppercase().orEmpty()
+        if (code.length != 2 || !code.all { it in 'A'..'Z' }) return ""
+        return if (code == "UN" || code == "XX" || code == "ZZ" || code == "T1") "" else code
     }
 }
 

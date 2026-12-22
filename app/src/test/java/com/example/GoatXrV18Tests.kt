@@ -35,10 +35,17 @@ class GoatXrV18Tests {
         assertTrue(httpChoice.isScopedProxyFallback)
         assertEquals("android_scoped_http", httpChoice.selectedCore?.id)
 
-        // Never pick WireGuard for SOCKS5 or OpenVPN when sing-box / ovpnexec are unbundled
+        // V22.2: SOCKS5 uses genuine protected LocalSocksHttpBridge (TCP-only, not raw UDP TUN).
+        // OpenVPN and unbundled sing_box_libbox remain strictly CORE_MISSING.
         val socksChoice = NativeCoreManager.selectBestEngine(ProtocolType.SOCKS5, cores)
-        assertFalse(socksChoice.isReadyForTunnel)
-        assertEquals(NativeCoreStatus.CORE_MISSING, socksChoice.selectedCore?.status)
+        assertTrue(socksChoice.isReadyForTunnel)
+        assertTrue(socksChoice.isScopedProxyFallback)
+        assertEquals("android_scoped_http", socksChoice.selectedCore?.id)
+        assertFalse(socksChoice.selectedCore?.tunCapable ?: true)
+        assertEquals(
+            NativeCoreStatus.CORE_MISSING,
+            cores.firstOrNull { it.id == "sing_box_libbox" }?.status
+        )
 
         val ovpnChoice = NativeCoreManager.selectBestEngine(ProtocolType.OPENVPN, cores)
         assertFalse(ovpnChoice.isReadyForTunnel)
@@ -82,7 +89,8 @@ class GoatXrV18Tests {
         assertTrue(started.isSuccess)
         val cfg = started.getOrThrow()
         assertTrue(cfg.active)
-        assertEquals("10.77.0.1:19132 (UDP 19132-19135)", LanPortServerManager.formatShareAddress(cfg))
+        val expectedHost = cfg.detectedLanIp.ifBlank { "10.77.0.1" }
+        assertEquals("$expectedHost:19132 (UDP 19132-19135)", LanPortServerManager.formatShareAddress(cfg))
 
         // Reject invalid insecure relay URL
         val badRelay = LanPortServerManager.startHostSession(

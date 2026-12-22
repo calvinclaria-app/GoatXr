@@ -111,20 +111,20 @@ object NativeCoreManager {
             ),
             NativeCoreDescriptor(
                 id = "android_scoped_http",
-                displayName = "Android Scoped HTTP/HTTPS Proxy + DoH/DoT",
+                displayName = "Android Scoped HTTP/HTTPS + SOCKS4/5 Köprüsü",
                 version = "Built-in API 29+",
                 nativeLibraryPresent = scopedHttpReady,
                 supportedAbis = deviceAbis.ifEmpty { listOf("all") },
-                supportedProtocols = listOf(ProtocolType.HTTP, ProtocolType.HTTPS),
+                supportedProtocols = listOf(ProtocolType.HTTP, ProtocolType.HTTPS, ProtocolType.SOCKS4, ProtocolType.SOCKS5),
                 tunCapable = false,
                 tcpSupported = scopedHttpReady,
                 udpSupported = false,
                 dnsSupported = scopedHttpReady,
                 status = if (scopedHttpReady) NativeCoreStatus.CORE_READY else NativeCoreStatus.CORE_UNSUPPORTED_ABI,
                 licenseName = "Android Platform SDK",
-                sourceOrigin = "Android VpnService.setHttpProxy + korumalı DNS rölesi",
+                sourceOrigin = "Android VpnService.setHttpProxy + 127.0.0.1 korumalı SOCKS köprüsü",
                 detailTr = if (scopedHttpReady) {
-                    "HTTP/HTTPS TCP proxy ve korumalı DNS rölesi hazır (UDP ve tam paket düzeyi TUN desteklenmez)."
+                    "HTTP/HTTPS ve SOCKS4/4a/5 (+auth) TCP trafiği ve korumalı DNS rölesi hazır. Ham UDP paket düzeyi TUN için libbox/tun2socks gerekir."
                 } else {
                     "Android 10 (API 29+) gerektirir."
                 }

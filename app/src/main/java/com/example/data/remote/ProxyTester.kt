@@ -275,7 +275,7 @@ object ProxyTester {
         val out = socket.getOutputStream()
         val input = socket.getInputStream()
 
-        val hasCreds = username.isNotBlank()
+        val hasCreds = username.isNotBlank() || password.isNotBlank()
         if (hasCreds) {
             out.write(byteArrayOf(0x05, 0x02, 0x00, 0x02))
         } else {
@@ -309,11 +309,12 @@ object ProxyTester {
         if (method == 0x02) {
             if (!hasCreds) {
                 return ProxyProbeResult(
-                    VerificationStatus.HANDSHAKE_OK,
+                    VerificationStatus.UNAVAILABLE,
                     tcpLatency,
                     "SOCKS5 requires username/password",
-                    NetworkStatus.TCP_REACHABLE,
-                    errorCategory = ConnectionErrorCategory.AUTHENTICATION_FAILURE
+                    NetworkStatus.CONNECTION_FAILED,
+                    errorCategory = ConnectionErrorCategory.AUTHENTICATION_FAILURE,
+                    tcpLatencyMs = tcpLatency
                 )
             }
             val uBytes = username.toByteArray(StandardCharsets.UTF_8)
@@ -411,7 +412,7 @@ object ProxyTester {
             }
         } else {
             ProxyProbeResult(
-                if (authVerified) VerificationStatus.AUTH_OK else VerificationStatus.HANDSHAKE_OK,
+                VerificationStatus.PORT_REACHABLE,
                 tcpLatency,
                 "SOCKS5 handshake OK, CONNECT refused (code $rep)",
                 NetworkStatus.TCP_REACHABLE,
@@ -446,7 +447,7 @@ object ProxyTester {
         out.flush()
 
         val resp = ByteArray(8)
-        if (readExact(input, resp) < 8) {
+        if (readExact(input, resp) < 8 || resp[0] != 0x00.toByte()) {
             return ProxyProbeResult(
                 VerificationStatus.PORT_REACHABLE,
                 tcpLatency,
@@ -461,7 +462,7 @@ object ProxyTester {
             ProxyProbeResult(
                 VerificationStatus.HANDSHAKE_OK,
                 tcpLatency,
-                "SOCKS4 CONNECT granted (TCP ${tcpLatency}ms, HS ${handshakeMs}ms)",
+                "SOCKS4/4a CONNECT granted (TCP ${tcpLatency}ms, HS ${handshakeMs}ms)",
                 NetworkStatus.ONLINE,
                 tcpLatencyMs = tcpLatency,
                 handshakeDurationMs = handshakeMs
@@ -532,9 +533,10 @@ object ProxyTester {
             )
         val handshakeMs = (System.currentTimeMillis() - handshakeStart).toInt().coerceAtLeast(1)
 
+        val http200Regex = Regex("^HTTP/1\\.[01]\\s+200(\\s|$)")
         return when {
-            statusLine.contains(" 200") -> {
-                val status = if (username.isNotBlank()) VerificationStatus.AUTH_OK else VerificationStatus.HANDSHAKE_OK
+            http200Regex.containsMatchIn(statusLine.trim()) -> {
+                val status = if (username.isNotBlank() || password.isNotBlank()) VerificationStatus.AUTH_OK else VerificationStatus.HANDSHAKE_OK
                 ProxyProbeResult(
                     status,
                     tcpLatency,
@@ -544,12 +546,12 @@ object ProxyTester {
                     handshakeDurationMs = handshakeMs
                 )
             }
-            statusLine.contains("407") -> {
+            statusLine.contains(" 407") -> {
                 ProxyProbeResult(
-                    VerificationStatus.HANDSHAKE_OK,
+                    VerificationStatus.UNAVAILABLE,
                     tcpLatency,
                     "Proxy requires authentication (HTTP 407)",
-                    NetworkStatus.TCP_REACHABLE,
+                    NetworkStatus.CONNECTION_FAILED,
                     errorCategory = ConnectionErrorCategory.AUTHENTICATION_FAILURE,
                     tcpLatencyMs = tcpLatency,
                     handshakeDurationMs = handshakeMs

@@ -79,7 +79,9 @@ data class UserPreferencesSnapshot(
     val fileCenterCloudAttachmentEnabled: Boolean = false,
     // V16 Smart Auto Connection & Failover (auto-connect after failure requires explicit opt-in)
     val smartFailoverMode: SmartFailoverMode = SmartFailoverMode.OFF,
-    val smartFailoverMaxAttempts: Int = SmartFailoverEngine.DEFAULT_MAX_ATTEMPTS
+    val smartFailoverMaxAttempts: Int = SmartFailoverEngine.DEFAULT_MAX_ATTEMPTS,
+    // V22.2 Three-stage cinematic intro completion flag
+    val introCompleted: Boolean = false
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -121,6 +123,7 @@ class PreferencesRepository(private val context: Context) {
         val FILE_CENTER_CLOUD_ATTACH = booleanPreferencesKey("file_center_cloud_attach")
         val SMART_FAILOVER_MODE = stringPreferencesKey("smart_failover_mode")
         val SMART_FAILOVER_MAX_ATTEMPTS = intPreferencesKey("smart_failover_max_attempts")
+        val INTRO_COMPLETED = booleanPreferencesKey("intro_completed_v22")
     }
 
     val preferencesFlow: Flow<UserPreferencesSnapshot> = context.goatDataStore.data.map { prefs ->
@@ -190,7 +193,8 @@ class PreferencesRepository(private val context: Context) {
             smartFailoverMode = SmartFailoverMode.fromStored(prefs[Keys.SMART_FAILOVER_MODE]),
             smartFailoverMaxAttempts = SmartFailoverEngine.clampMaxAttempts(
                 prefs[Keys.SMART_FAILOVER_MAX_ATTEMPTS] ?: SmartFailoverEngine.DEFAULT_MAX_ATTEMPTS
-            )
+            ),
+            introCompleted = prefs[Keys.INTRO_COMPLETED] ?: false
         )
     }
 
@@ -325,6 +329,12 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setSmartFailoverMaxAttempts(maxAttempts: Int) {
         context.goatDataStore.edit {
             it[Keys.SMART_FAILOVER_MAX_ATTEMPTS] = SmartFailoverEngine.clampMaxAttempts(maxAttempts)
+        }
+    }
+
+    suspend fun setIntroCompleted(completed: Boolean) {
+        context.goatDataStore.edit {
+            it[Keys.INTRO_COMPLETED] = completed
         }
     }
 }

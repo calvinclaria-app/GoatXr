@@ -1,9 +1,15 @@
 package com.example.mesh
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
 import java.security.SecureRandom
 import java.util.UUID
 
@@ -11,6 +17,18 @@ enum class LanTransportMode(val labelTr: String) {
     TCP("TCP"),
     UDP("UDP"),
     TCP_UDP("TCP + UDP")
+}
+
+enum class LanBridgeConnectionMode(val labelTr: String, val subtitleTr: String) {
+    AUTOMATIC("Otomatik", "Önce Yerel LAN, ardından Doğrudan/Röle kontrolü"),
+    LOCAL_LAN("Local LAN", "Aynı Wi-Fi ağı içindeki cihazlar"),
+    DIRECT_INTERNET("Direct Internet", "IPv4/IPv6 + yönlendirici port yönlendirme gerekir"),
+    GOATXR_RELAY("GoatXR Relay", "CGNAT/çift NAT için HTTPS/WSS röle sunucusu gerekir")
+}
+
+enum class LanRoomVisibility(val labelTr: String) {
+    PRIVATE_ROOM("Özel Oda"),
+    INVITE_TOKEN("Davet Token'lı")
 }
 
 enum class SupportedGameEdition(val id: String, val label: String) {
@@ -31,21 +49,35 @@ data class CuratedGameEntry(
     val limitationNoteTr: String
 )
 
+data class LanListenerProbeResult(
+    val reachable: Boolean,
+    val host: String,
+    val port: Int,
+    val rttMs: Int?,
+    val detailTr: String
+)
+
 data class LanHostSessionConfig(
     val active: Boolean = false,
     val sessionId: String = "",
+    val sessionToken: String = "",
     val hostNickname: String = "Oyuncu A",
     val selectedGame: CuratedGameEntry = LanPortServerManager.curatedCatalogue.first(),
+    val connectionMode: LanBridgeConnectionMode = LanBridgeConnectionMode.AUTOMATIC,
+    val visibility: LanRoomVisibility = LanRoomVisibility.PRIVATE_ROOM,
     val transport: LanTransportMode = LanTransportMode.TCP_UDP,
     val serverVersion: String = "Özel / Otomatik",
     val tcpSignalingPort: Int = 19132,
     val udpGameplayPort: Int = 19132,
     val udpRangeEnd: Int = 19133,
-    val maxPlayers: Int = 4,
+    val maxPlayers: Int = 8,
     val assignedVirtualIp: String = "10.77.0.1",
+    val detectedLanIp: String = "",
     val inviteCode: String = "",
     val inviteExpiresAtMs: Long = 0L,
     val relayBackendUrl: String = "",
+    val listenerVerified: Boolean = false,
+    val measuredPingMs: Int? = null,
     val statusNoteTr: String = "Oturum henüz başlatılmadı."
 )
 
@@ -60,18 +92,18 @@ data class LanJoinSessionState(
     val encryptedSession: Boolean = false,
     val connectionTypeTr: String = "Doğrulanmadı",
     val latencyMs: Int? = null,
-    val statusNoteTr: String = "Davet kodu veya QR ile katılın."
+    val statusNoteTr: String = "Davet kodu veya adres ile katılın."
 )
 
 /**
- * V18 GOAT LAN Port Server manager.
+ * V22.2 GOATXR GAME BRIDGE / LAN Port Server manager.
  *
- * Play Policy & Honesty guarantees:
- * - Uses a curated supported-game catalogue without requesting QUERY_ALL_PACKAGES.
- * - Minecraft Bedrock uses configurable TCP signaling + UDP gameplay port range (no hardcoded outdated single-UDP assumption).
- * - Minecraft Java uses 25565/TCP by default (customizable).
- * - Explicitly notes that mobile game binaries do not magically expose a dedicated server unless the game itself opens a listener.
- * - Discloses CGNAT / carrier firewall / relay backend requirements honestly.
+ * Honesty & Play Policy invariants:
+ * - Zero QUERY_ALL_PACKAGES permission (curated game catalogue).
+ * - Never fakes players online, ping, or packet loss — uses real TCP listener probing & real Wi-Fi LAN IP lookup.
+ * - Explicitly discloses that GoatXR Relay requires a live backend HTTPS/WSS server.
+ * - Explicitly discloses Android sandbox boundaries (per-app VPN routing does NOT open another app's listening port).
+ * - Bedrock supports configurable TCP signaling + dynamic UDP gameplay port range (no fixed-19132-only assumption).
  */
 object LanPortServerManager {
     private val secureRandom = SecureRandom()
@@ -85,7 +117,7 @@ object LanPortServerManager {
             defaultTcpPort = 19132,
             defaultUdpPort = 19132,
             defaultUdpRangeEnd = 19133,
-            limitationNoteTr = "Bedrock sunucu ağ davranışı sürüme bağlıdır; TCP sinyalleşme ve UDP oyun port aralığı yapılandırılabilir. Android'de oyunun kendisi dinleyici açmadıkça özel Bedrock sunucu ikilisi çalışmaz."
+            limitationNoteTr = "Bedrock sürümleri dinamik UDP portları kullanabilir; TCP sinyalleşme ve UDP port aralığı yapılandırılabilir. Android'de başka bir uygulamanın dinlediği port kendiliğinden internete açılmaz."
         ),
         CuratedGameEntry(
             edition = SupportedGameEdition.MINECRAFT_JAVA,
@@ -95,7 +127,7 @@ object LanPortServerManager {
             defaultTcpPort = 25565,
             defaultUdpPort = 0,
             defaultUdpRangeEnd = 0,
-            limitationNoteTr = "Java Edition varsayılan olarak 25565/TCP kullanır. Doğrudan sunucu adresi olarak sanal IP:Port girin."
+            limitationNoteTr = "Java Edition varsayılan olarak 25565/TCP kullanır; özel port tanımlayabilir ve yerel dinleyiciyi gerçek TCP probuyla doğrulayabilirsiniz."
         ),
         CuratedGameEntry(
             edition = SupportedGameEdition.SOURCE_COMMUNITY,
@@ -105,7 +137,7 @@ object LanPortServerManager {
             defaultTcpPort = 27015,
             defaultUdpPort = 27015,
             defaultUdpRangeEnd = 27015,
-            limitationNoteTr = "Desteklenen topluluk sunucularına sanal IP:Port üzerinden erişilir."
+            limitationNoteTr = "Desteklenen topluluk sunucularına doğrulanan IP:Port üzerinden erişilir."
         ),
         CuratedGameEntry(
             edition = SupportedGameEdition.CUSTOM_GAME,
@@ -115,16 +147,16 @@ object LanPortServerManager {
             defaultTcpPort = 7777,
             defaultUdpPort = 7777,
             defaultUdpRangeEnd = 7778,
-            limitationNoteTr = "Seçilen uygulama ağ dinleyicisi açmalıdır; GoatXr tüm yerel ağınızı varsayılan olarak paylaşmaz."
+            limitationNoteTr = "Hedef oyun veya sunucu bir port dinlemelidir; GoatXr varsayılan olarak tüm yerel ağı paylaşmaz."
         )
     )
 
     const val CGNAT_AND_RELAY_DISCLOSURE_TR =
-        "Mobil operatör CGNAT ve yönlendirici güvenlik duvarları doğrudan eşler arası bağlantıyı engelleyebilir. " +
-            "Dış röle sunucusu yapılandırılmadan internet üzerinden röle bağlantısı çalıştığı iddia edilmez."
+        "Mobil CGNAT ve güvenlik duvarları doğrudan internet erişimini engelleyebilir. " +
+            "Canlı HTTPS/WSS röle sunucusu yapılandırılmadan internet üzerinden GoatXR Relay aktif sayılmaz."
 
-    const val ANDROID_VPN_SLOT_NOTE_TR =
-        "Android aynı anda tek bir aktif VpnService yuvasına izin verir; ortak orkestratör çakışmayı önler."
+    const val SANDBOX_AND_VPN_NOTE_TR =
+        "Teknik sınır: Uygulama Seçimi ile Minecraft trafiğini VPN'e yönlendirmek, başka bir uygulamanın dinlediği portu kendiliğinden internete açmaz."
 
     private val _hostState = MutableStateFlow(LanHostSessionConfig())
     val hostState: StateFlow<LanHostSessionConfig> = _hostState.asStateFlow()
@@ -144,6 +176,78 @@ object LanPortServerManager {
         }
     }
 
+    fun selectConnectionMode(mode: LanBridgeConnectionMode) {
+        _hostState.update { it.copy(connectionMode = mode) }
+    }
+
+    fun selectVisibility(visibility: LanRoomVisibility) {
+        _hostState.update { it.copy(visibility = visibility) }
+    }
+
+    fun detectLocalLanIp(): String {
+        return runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching ""
+            val list = interfaces.toList()
+            for (nif in list) {
+                if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
+                for (addr in nif.inetAddresses.toList()) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                        val ip = addr.hostAddress.orEmpty()
+                        if (ip.isNotBlank()) return@runCatching ip
+                    }
+                }
+            }
+            ""
+        }.getOrDefault("")
+    }
+
+    suspend fun probeLocalPortListening(host: String, port: Int, timeoutMs: Int = 1800): LanListenerProbeResult =
+        withContext(Dispatchers.IO) {
+            val cleanHost = host.trim().ifBlank { "127.0.0.1" }
+            if (port !in 1..65535) {
+                return@withContext LanListenerProbeResult(
+                    reachable = false,
+                    host = cleanHost,
+                    port = port,
+                    rttMs = null,
+                    detailTr = "Geçersiz port numarası."
+                )
+            }
+            val start = System.currentTimeMillis()
+            val socket = Socket()
+            try {
+                socket.connect(InetSocketAddress(cleanHost, port), timeoutMs.coerceIn(500, 5000))
+                val rtt = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
+                LanListenerProbeResult(
+                    reachable = true,
+                    host = cleanHost,
+                    port = port,
+                    rttMs = rtt,
+                    detailTr = "TCP dinleyici doğrulandı ($cleanHost:$port • ${rtt} ms)."
+                )
+            } catch (_: Exception) {
+                LanListenerProbeResult(
+                    reachable = false,
+                    host = cleanHost,
+                    port = port,
+                    rttMs = null,
+                    detailTr = "Doğrudan TCP dinleyici yanıt vermedi ($cleanHost:$port). Sunucu uygulamasının açık olduğundan emin olun."
+                )
+            } finally {
+                runCatching { socket.close() }
+            }
+        }
+
+    fun updateProbeResult(result: LanListenerProbeResult) {
+        _hostState.update {
+            it.copy(
+                listenerVerified = result.reachable,
+                measuredPingMs = result.rttMs,
+                statusNoteTr = result.detailTr
+            )
+        }
+    }
+
     fun startHostSession(
         hostNickname: String,
         transport: LanTransportMode,
@@ -153,6 +257,8 @@ object LanPortServerManager {
         maxPlayers: Int,
         serverVersion: String,
         relayUrl: String,
+        connectionMode: LanBridgeConnectionMode = _hostState.value.connectionMode,
+        visibility: LanRoomVisibility = _hostState.value.visibility,
         nowMs: Long = System.currentTimeMillis()
     ): Result<LanHostSessionConfig> {
         if (tcpPort !in 0..65535 || udpPort !in 0..65535 || (tcpPort == 0 && udpPort == 0)) {
@@ -165,27 +271,43 @@ object LanPortServerManager {
         if (cleanRelay.isNotEmpty() && !cleanRelay.startsWith("https://") && !cleanRelay.startsWith("wss://")) {
             return Result.failure(IllegalArgumentException("Röle adresi yalnızca HTTPS veya WSS olabilir."))
         }
+        if (connectionMode == LanBridgeConnectionMode.GOATXR_RELAY && cleanRelay.isEmpty()) {
+            return Result.failure(IllegalArgumentException("GoatXR Relay modu için canlı bir HTTPS/WSS röle sunucu adresi gerekli."))
+        }
 
         val code = generatePrivateInviteCode()
+        val token = generateSessionToken()
+        val lanIp = detectLocalLanIp()
+        val statusMsg = when {
+            connectionMode == LanBridgeConnectionMode.LOCAL_LAN && lanIp.isNotBlank() ->
+                "Yerel LAN odası hazır ($lanIp). Aynı Wi-Fi'deki oyuncular bağlanmadan önce port testi önerilir."
+            cleanRelay.isBlank() ->
+                "Oturum oluşturuldu (yerel token üretildi). Uzak röle yapılandırılmadığı için yalnızca LAN veya port yönlendirmeli doğrudan erişim mümkündür."
+            else ->
+                "Oturum oluşturuldu (röle adresi eklendi). Bağlantı canlı doğrulanmadan ACTIVE sayılmaz."
+        }
+
         val updated = _hostState.value.copy(
             active = true,
-            sessionId = "lan_${UUID.randomUUID().toString().take(8)}",
+            sessionId = "GOAT-${(10000 + secureRandom.nextInt(89999))}",
+            sessionToken = token,
             hostNickname = hostNickname.trim().ifBlank { "Oyuncu A" }.take(28),
+            connectionMode = connectionMode,
+            visibility = visibility,
             transport = transport,
             serverVersion = serverVersion.trim().ifBlank { "Özel / Otomatik" }.take(24),
             tcpSignalingPort = tcpPort,
             udpGameplayPort = udpPort,
             udpRangeEnd = if (udpPort == 0) 0 else udpRangeEnd.coerceAtLeast(udpPort),
             maxPlayers = maxPlayers.coerceIn(2, 16),
-            assignedVirtualIp = "10.77.0.1",
+            assignedVirtualIp = lanIp.ifBlank { "10.77.0.1" },
+            detectedLanIp = lanIp,
             inviteCode = code,
             inviteExpiresAtMs = nowMs + 60L * 60_000L,
             relayBackendUrl = cleanRelay,
-            statusNoteTr = if (cleanRelay.isBlank()) {
-                "Özel oturum hazır (yerel mesh kimliği oluşturuldu; uzak röle yapılandırılmadı)."
-            } else {
-                "Özel oturum hazır (röle adresi yapılandırıldı; bağlantı testi gerekir)."
-            }
+            listenerVerified = false,
+            measuredPingMs = null,
+            statusNoteTr = statusMsg
         )
         _hostState.value = updated
         return Result.success(updated)
@@ -195,9 +317,12 @@ object LanPortServerManager {
         _hostState.update {
             it.copy(
                 active = false,
+                sessionToken = "",
                 inviteCode = "",
                 inviteExpiresAtMs = 0L,
-                statusNoteTr = "Oturum durduruldu."
+                listenerVerified = false,
+                measuredPingMs = null,
+                statusNoteTr = "Oturum durduruldu ve oturum tokenı temizlendi."
             )
         }
     }
@@ -237,9 +362,9 @@ object LanPortServerManager {
             encryptedSession = matchedLocalHost,
             connectionTypeTr = if (matchedLocalHost) "Yerel Özel Oturum Eşleşti" else "Röle / Eş Doğrulaması Bekleniyor",
             statusNoteTr = if (matchedLocalHost) {
-                "Davet kodu ve eş kimliği doğrulandı. Oyun içinde $cleanHost:$effectivePort adresini kullanın."
+                "Davet kodu doğrulandı. Oyun içinde $cleanHost:$effectivePort adresini girin."
             } else {
-                "Uzak eş bilgileri kaydedildi; şifreli tünel ve röle bağlantısı canlı test edilmeden aktif sayılmaz."
+                "Uzak eş bilgileri kaydedildi; canlı röle veya port testi yapılmadan çevrimiçi sayılmaz."
             }
         )
         _joinState.value = joined
@@ -247,7 +372,8 @@ object LanPortServerManager {
     }
 
     fun formatShareAddress(config: LanHostSessionConfig): String = buildString {
-        append("${config.assignedVirtualIp}:")
+        val host = config.detectedLanIp.ifBlank { config.assignedVirtualIp }
+        append("$host:")
         if (config.tcpSignalingPort > 0) append(config.tcpSignalingPort)
         else append(config.udpGameplayPort)
         if (config.udpGameplayPort > 0 && config.udpRangeEnd > config.udpGameplayPort) {
@@ -259,5 +385,11 @@ object LanPortServerManager {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         fun chunk(len: Int) = (1..len).map { alphabet[secureRandom.nextInt(alphabet.length)] }.joinToString("")
         return "GL-${chunk(4)}-${chunk(4)}"
+    }
+
+    private fun generateSessionToken(): String {
+        val bytes = ByteArray(16)
+        secureRandom.nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
     }
 }

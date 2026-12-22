@@ -49,6 +49,7 @@ import com.example.data.remote.GeoAccessService
 import com.example.data.remote.GeoPolicyConfig
 import com.example.data.remote.GeoPolicyDecision
 import com.example.data.remote.GoatXrPolicyConstants
+import com.example.data.remote.IpCheckService
 import com.example.data.remote.LiveServerMonitorPolicy
 import com.example.data.remote.ProviderFetchState
 import com.example.data.remote.PaymentCheckoutResult
@@ -1018,11 +1019,35 @@ class GoatXrViewModel @JvmOverloads constructor(
                 tcpOnlyProbe = false,
                 nowMs = now
             )
+            var resolvedCode = latest.countryCode
+            var resolvedName = latest.countryName
+            var resolvedCity = latest.city
+            if (result.status == VerificationStatus.HANDSHAKE_OK ||
+                result.status == VerificationStatus.AUTH_OK ||
+                result.status == VerificationStatus.TUNNEL_VERIFIED
+            ) {
+                val exitGeo = runCatching {
+                    IpCheckService.fetchExitIpViaProxy(
+                        proxy = latest,
+                        connectTimeoutMs = 4500,
+                        readTimeoutMs = 5500
+                    ).getOrNull()
+                }.getOrNull()
+                val validIso = com.example.ui.components.CountryFlagUtils.normalizeIsoCode(exitGeo?.countryCode)?.uppercase()
+                if (validIso != null && exitGeo != null) {
+                    resolvedCode = validIso
+                    resolvedName = exitGeo.countryName.takeIf { it.isNotBlank() && !it.equals("Unknown", true) } ?: validIso
+                    resolvedCity = exitGeo.city.takeIf { it.isNotBlank() && !it.equals("Unknown", true) } ?: latest.city
+                }
+            }
             db.proxyProfileDao().upsert(
                 latest.copy(
                     verificationStatus = result.status.name,
                     networkStatus = result.networkStatus.name,
                     pingState = nextPingState,
+                    countryCode = resolvedCode,
+                    countryName = resolvedName,
+                    city = resolvedCity,
                     latencyMs = result.latencyMs,
                     tcpLatencyMs = result.tcpLatencyMs ?: latest.tcpLatencyMs,
                     handshakeDurationMs = result.handshakeDurationMs ?: latest.handshakeDurationMs,
@@ -2478,6 +2503,12 @@ class GoatXrViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             prefsRepo.setSmartFailoverMaxAttempts(clamped)
             _smartFailoverState.value = _smartFailoverState.value.copy(maxAttempts = clamped)
+        }
+    }
+
+    fun setIntroCompleted(completed: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setIntroCompleted(completed)
         }
     }
 }

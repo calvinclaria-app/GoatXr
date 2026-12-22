@@ -145,6 +145,7 @@ fun FreeProxyTab(
     var usabilityFilter by rememberSaveable { mutableStateOf(ProxyUsabilityFilter.ALL) }
     var sortOption by rememberSaveable { mutableStateOf(ProxySortOption.LOWEST_PING) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
+    var showSources by rememberSaveable { mutableStateOf(false) }
 
     val providerNames = remember(proxies, apiSources) {
         val fromProxies = proxies.mapNotNull { it.providerName.takeIf { name -> name.isNotBlank() } }
@@ -193,103 +194,150 @@ fun FreeProxyTab(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // V22.2 Compact Top Action Toolbar: [Proxy Ekle] [Yenile] [Tara] [Test]
         item {
-            GoatGlassCard(
-                modifier = Modifier.widthIn(max = 680.dp),
-                highlightBorder = AmberWarn.copy(alpha = 0.45f)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Warning, contentDescription = null, tint = AmberWarn, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = strings.proxyWarningTitle,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = AmberWarn
-                    )
+            GoatGlassCard(modifier = Modifier.widthIn(max = 680.dp), contentPadding = 10.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenManualImport,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("compact_toolbar_add_proxy")
+                    ) {
+                        Text("Proxy Ekle", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
+                        onClick = {
+                            onCancelAutoPing()
+                            onRefreshAllProviders()
+                        },
+                        enabled = !isBusy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("refresh_free_proxies_button")
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.8.dp)
+                        } else {
+                            Text("Yenile", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { onStartAutoPing(proxies) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("compact_toolbar_scan_proxies")
+                    ) {
+                        Text("Tara", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onSelectBestVerified,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("smart_select_best_verified_button")
+                    ) {
+                        Text("Test", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
                 }
+
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("proxy_search_input"),
+                        placeholder = { Text("Proxy ara...", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = strings.proxyFilterSearchHint, modifier = Modifier.size(18.dp)) },
+                        singleLine = true
+                    )
+                    IconButton(
+                        onClick = { showFilters = !showFilters },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("proxy_toggle_filters_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.FilterList,
+                            contentDescription = "Filtreler",
+                            tint = if (showFilters) CyanElectric else tokens.cardSecondaryContentColor
+                        )
+                    }
+                }
+
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = strings.proxyWarningBody,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.cardSecondaryContentColor
-                )
-            }
-        }
-
-        item {
-            val proxMintProxies = proxies.filter { it.providerName == com.example.data.remote.ProxMintProvider.PROVIDER_NAME }
-            val validatedCount = proxMintProxies.count {
-                it.verificationStatus == VerificationStatus.HANDSHAKE_OK.name ||
-                    it.verificationStatus == VerificationStatus.TUNNEL_VERIFIED.name
-            }
-            val failedCount = proxMintProxies.count {
-                it.verificationStatus == VerificationStatus.UNAVAILABLE.name
-            }
-            com.example.ui.components.ProxMintProviderCard(
-                query = proxMintQuery,
-                lastResult = proxMintResult,
-                isLoading = isProxMintLoading,
-                validatedCount = validatedCount,
-                failedCount = failedCount,
-                onQueryChange = onProxMintQueryChange,
-                onRefresh = onRefreshProxMint,
-                onImportCurrent = onImportProxMint,
-                onTestImported = onTestProxMintImported
-            )
-        }
-
-        item {
-            GoatGlassCard(modifier = Modifier.widthIn(max = 680.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${filteredProxies.size}/${proxies.size} sunucu • Karantina: $quarantinedCount",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.cardSecondaryContentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { showSources = !showSources },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
                         Text(
-                            text = strings.proxySourcesTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = tokens.cardContentColor
+                            text = if (showSources) "Kaynakları Gizle" else "Kaynaklar & ProxMint",
+                            style = MaterialTheme.typography.labelSmall
                         )
-                        Text(
-                            text = "${proxies.size} ${strings.webshareProxiesSuffix}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.cardSecondaryContentColor
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { showFilters = !showFilters },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("proxy_toggle_filters_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.FilterList,
-                                contentDescription = strings.proxyFilterSearchHint,
-                                tint = if (showFilters) CyanElectric else tokens.cardSecondaryContentColor
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                onCancelAutoPing()
-                                onRefreshAllProviders()
-                            },
-                            enabled = !isBusy,
-                            modifier = Modifier.testTag("refresh_free_proxies_button")
-                        ) {
-                            if (isBusy) {
-                                CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.proxyRefreshAll, maxLines = 1)
-                        }
                     }
                 }
 
-                if (apiSources.isNotEmpty()) {
+                if (showSources) {
+                    Spacer(Modifier.height(6.dp))
+                    val proxMintProxies = proxies.filter { it.providerName == com.example.data.remote.ProxMintProvider.PROVIDER_NAME }
+                    val validatedCount = proxMintProxies.count {
+                        it.verificationStatus == VerificationStatus.HANDSHAKE_OK.name ||
+                            it.verificationStatus == VerificationStatus.TUNNEL_VERIFIED.name
+                    }
+                    val failedCount = proxMintProxies.count {
+                        it.verificationStatus == VerificationStatus.UNAVAILABLE.name
+                    }
+                    com.example.ui.components.ProxMintProviderCard(
+                        query = proxMintQuery,
+                        lastResult = proxMintResult,
+                        isLoading = isProxMintLoading,
+                        validatedCount = validatedCount,
+                        failedCount = failedCount,
+                        onQueryChange = onProxMintQueryChange,
+                        onRefresh = onRefreshProxMint,
+                        onImportCurrent = onImportProxMint,
+                        onTestImported = onTestProxMintImported
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = strings.proxyWarningBody,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberWarn
+                    )
+                }
+
+                if (showSources && apiSources.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         apiSources.forEach { src ->
@@ -379,78 +427,51 @@ fun FreeProxyTab(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("proxy_search_input"),
-                    placeholder = { Text(strings.proxyFilterSearchHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = strings.proxyFilterSearchHint) },
-                    singleLine = true
-                )
-
-                Spacer(Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(ProxySortOption.entries) { opt ->
-                        val label = when (opt) {
-                            ProxySortOption.LOWEST_PING -> strings.proxySortLowestPing
-                            ProxySortOption.VERIFIED_FIRST -> strings.proxySortVerifiedFirst
-                            ProxySortOption.FAVORITES_FIRST -> strings.proxySortFavoritesFirst
+                // Chips only when expanded to keep proxy list compact above the fold
+                if (showFilters) {
+                    Spacer(Modifier.height(4.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(ProxySortOption.entries) { opt ->
+                            val label = when (opt) {
+                                ProxySortOption.LOWEST_PING -> strings.proxySortLowestPing
+                                ProxySortOption.VERIFIED_FIRST -> strings.proxySortVerifiedFirst
+                                ProxySortOption.FAVORITES_FIRST -> strings.proxySortFavoritesFirst
+                            }
+                            FilterChip(
+                                selected = sortOption == opt,
+                                onClick = { sortOption = opt },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            )
                         }
-                        FilterChip(
-                            selected = sortOption == opt,
-                            onClick = { sortOption = opt },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                    items(ProxyUsabilityFilter.entries) { uf ->
-                        val label = when (uf) {
-                            ProxyUsabilityFilter.ALL -> strings.proxyFilterAll
-                            ProxyUsabilityFilter.TCP_REACHABLE -> strings.proxyFilterTcpReachable
-                            ProxyUsabilityFilter.PROTOCOL_VERIFIED -> strings.proxyFilterVerifiedUsable
+                        items(ProxyUsabilityFilter.entries) { uf ->
+                            val label = when (uf) {
+                                ProxyUsabilityFilter.ALL -> strings.proxyFilterAll
+                                ProxyUsabilityFilter.TCP_REACHABLE -> strings.proxyFilterTcpReachable
+                                ProxyUsabilityFilter.PROTOCOL_VERIFIED -> strings.proxyFilterVerifiedUsable
+                            }
+                            FilterChip(
+                                selected = usabilityFilter == uf,
+                                onClick = { usabilityFilter = uf },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            )
                         }
-                        FilterChip(
-                            selected = usabilityFilter == uf,
-                            onClick = { usabilityFilter = uf },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        )
-                    }
-                    item {
-                        FilterChip(
-                            selected = false,
-                            onClick = onOpenQuarantine,
-                            label = {
-                                Text(
-                                    "Karantina ($quarantinedCount)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (quarantinedCount > 0) CrimsonAlert else tokens.cardSecondaryContentColor
-                                )
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("proxy_open_quarantine_chip")
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = onSelectBestVerified,
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("smart_select_best_verified_button")
-                    ) {
-                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("En İyi Doğrulanmışı Seç", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                        item {
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenQuarantine,
+                                label = {
+                                    Text(
+                                        "Karantina ($quarantinedCount)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (quarantinedCount > 0) CrimsonAlert else tokens.cardSecondaryContentColor
+                                    )
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("proxy_open_quarantine_chip")
+                            )
+                        }
                     }
                 }
 
@@ -956,8 +977,16 @@ private fun CompactProxyCard(
                         )
                     }
                     Spacer(Modifier.height(2.dp))
+                    val isExitVerified = verification == VerificationStatus.TUNNEL_VERIFIED ||
+                        verification == VerificationStatus.HANDSHAKE_OK ||
+                        verification == VerificationStatus.AUTH_OK
+                    val countryDisplay = if (hasValidCountry) {
+                        "$countryLabel${if (isExitVerified) " • Doğrulandı" else " • Uç Nokta"}"
+                    } else {
+                        "Bilinmiyor • Doğrulanmadı"
+                    }
                     Text(
-                        text = "$countryLabel • $sourceDisplay",
+                        text = "$countryDisplay • $sourceDisplay",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                         color = tokens.cardSecondaryContentColor,
                         maxLines = 1,

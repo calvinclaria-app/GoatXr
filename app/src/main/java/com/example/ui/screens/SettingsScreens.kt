@@ -239,7 +239,8 @@ fun SettingsRootScreen(
     onAcceptExperimentalDisclosure: () -> Unit,
     onUseStandardProxyMode: () -> Unit,
     onSetSmartFailoverMode: (SmartFailoverMode) -> Unit = {},
-    onSetSmartFailoverMaxAttempts: (Int) -> Unit = {}
+    onSetSmartFailoverMaxAttempts: (Int) -> Unit = {},
+    onReplayIntro: () -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
 
@@ -418,7 +419,8 @@ fun SettingsRootScreen(
             )
             SettingsSubRoute.ADMIN -> onOpenAdminPanel()
             SettingsSubRoute.ABOUT -> AboutGoatXrSubScreen(
-                onOpenOpenSource = { onNavigateSubRoute(SettingsSubRoute.OPEN_SOURCE) }
+                onOpenOpenSource = { onNavigateSubRoute(SettingsSubRoute.OPEN_SOURCE) },
+                onReplayIntro = onReplayIntro
             )
             SettingsSubRoute.ROADMAP_V122 -> V122RoadmapSubScreen(language = prefs.language)
             SettingsSubRoute.ADVANCED_PING -> AdvancedPingLabScreen(onShowMessage = onShowMessage)

@@ -139,6 +139,8 @@ class GoatXrVpnService : VpnService() {
     private var lifecycleState: VpnServiceLifecycleState = VpnServiceLifecycleState.IDLE
     private var tunInterface: ParcelFileDescriptor? = null
     private var packetProcessor: TunPacketProcessor? = null
+    private var socksBridge: LocalSocksHttpBridge? = null
+    private var lastMeasuredLatencyMs: Int? = null
     private var monitorJob: Job? = null
     private var heartbeatJob: Job? = null
     private var connectJob: Job? = null
@@ -514,7 +516,13 @@ class GoatXrVpnService : VpnService() {
             GeoPolicyDecision.Checking -> Unit
         }
 
-        if (!VpnEngineCapabilities.supportsSystemTunRelay(proto, Build.VERSION.SDK_INT)) {
+        val isLocalBridgeEligible = (
+            proto == ProtocolType.SOCKS5 ||
+                proto == ProtocolType.SOCKS4 ||
+                proto == ProtocolType.HTTPS ||
+                (proto == ProtocolType.HTTP && (proxy.username.isNotBlank() || proxy.encryptedPassword.isNotBlank()))
+            ) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        if (!VpnEngineCapabilities.supportsSystemTunRelay(proto, Build.VERSION.SDK_INT) && !isLocalBridgeEligible) {
             val cap = TunEngineAdapter.inspectCapability(proto, Build.VERSION.SDK_INT)
             emitError(
                 profileId = proxy.id,
@@ -594,7 +602,11 @@ class GoatXrVpnService : VpnService() {
         if (!coroutineContext.isActive || generation != connectionGeneration.get()) return
 
         val engineCap = TunEngineAdapter.inspectCapability(proto, Build.VERSION.SDK_INT)
-        val engineLabel = "${engineCap.engineKind.name} (${BuildConfig.VERSION_NAME})"
+        val engineLabel = if (isLocalBridgeEligible) {
+            "LOCAL_PROTECTED_PROXY_BRIDGE:${proto.name} (${BuildConfig.VERSION_NAME})"
+        } else {
+            "${engineCap.engineKind.name} (${BuildConfig.VERSION_NAME})"
+        }
 
         _telemetryState.value = ConnectionTelemetry(
             state = if (isReconnect) ConnectionState.RECONNECTING else ConnectionState.CONNECTING,
@@ -689,8 +701,52 @@ class GoatXrVpnService : VpnService() {
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                runCatching {
-                    builder.setHttpProxy(ProxyInfo.buildDirectProxy(proxy.host, proxy.port))
+                val bypassList = listOf("localhost", "127.0.0.1", "::1")
+                if (isLocalBridgeEligible) {
+                    val decryptedPass = com.example.security.KeystoreCryptoManager.decrypt(proxy.encryptedPassword)
+                    val variant = when (proto) {
+                        ProtocolType.SOCKS4 -> UpstreamProxyVariant.SOCKS4A
+                        ProtocolType.SOCKS5 -> UpstreamProxyVariant.SOCKS5
+                        ProtocolType.HTTPS -> UpstreamProxyVariant.HTTPS
+                        else -> UpstreamProxyVariant.HTTP
+                    }
+                    val bridge = LocalSocksHttpBridge(
+                        upstreamHost = proxy.host,
+                        upstreamPort = proxy.port,
+                        variant = variant,
+                        username = proxy.username,
+                        password = decryptedPass,
+                        sock4UserId = proxy.sock4UserId,
+                        connectTimeoutMs = prefs.connectTimeoutMs,
+                        readTimeoutMs = prefs.readTimeoutMs,
+                        socketProtector = { s -> protectTracked(s, stage = "PROXY_BRIDGE_UPSTREAM") }
+                    )
+                    val localPort = runCatching { bridge.start() }.getOrElse {
+                        runCatching { bridge.close() }
+                        -1
+                    }
+                    if (localPort !in 1..65535) {
+                        emitError(
+                            profileId = proxy.id,
+                            profileName = proxy.name,
+                            protocol = proto,
+                            host = proxy.host,
+                            port = proxy.port,
+                            category = ConnectionErrorCategory.TUN_INTERFACE_FAILURE,
+                            language = lang,
+                            detail = "Local proxy bridge failed to bind on 127.0.0.1"
+                        )
+                        stopSelf()
+                        return
+                    }
+                    socksBridge = bridge
+                    runCatching {
+                        builder.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", localPort, bypassList))
+                    }
+                } else {
+                    runCatching {
+                        builder.setHttpProxy(ProxyInfo.buildDirectProxy(proxy.host, proxy.port, bypassList))
+                    }
                 }
             }
 
@@ -942,14 +998,19 @@ class GoatXrVpnService : VpnService() {
             )
         )
 
+        lastMeasuredLatencyMs = probe.latencyMs
         val encryptionLabel = if (lang == AppLanguage.TR) {
             when (proto) {
                 ProtocolType.HTTPS -> "TLS Proxy + Korumalı DNS ($primaryDns)"
+                ProtocolType.SOCKS5 -> "SOCKS5 Yerel Köprü (TCP) + Korumalı DNS ($primaryDns) • Ham UDP yok"
+                ProtocolType.SOCKS4 -> "SOCKS4/4a Yerel Köprü (TCP) + Korumalı DNS ($primaryDns) • Ham UDP yok"
                 else -> "Şifresiz HTTP Proxy + Korumalı DNS ($primaryDns)"
             }
         } else {
             when (proto) {
                 ProtocolType.HTTPS -> "TLS Proxy + Protected DNS ($primaryDns)"
+                ProtocolType.SOCKS5 -> "SOCKS5 Local Bridge (TCP) + Protected DNS ($primaryDns) • No raw UDP"
+                ProtocolType.SOCKS4 -> "SOCKS4/4a Local Bridge (TCP) + Protected DNS ($primaryDns) • No raw UDP"
                 else -> "Unencrypted HTTP Proxy + Protected DNS ($primaryDns)"
             }
         }
@@ -1170,6 +1231,16 @@ class GoatXrVpnService : VpnService() {
                     totalDownBytes = accumDown,
                     totalUpBytes = accumUp
                 )
+                if ((accumDown + accumUp) >= 0L && (System.currentTimeMillis() / 1000L) % 2L == 0L) {
+                    val t = _telemetryState.value
+                    if (t.state == ConnectionState.CONNECTED) {
+                        val s = cachedStrings
+                        updateNotification(
+                            if (t.exitIpVerified) s.vpnNotifConnectedPrefix else s.connectedExitIpUnverified,
+                            s
+                        )
+                    }
+                }
             }
         }
     }
@@ -1249,6 +1320,9 @@ class GoatXrVpnService : VpnService() {
             activeUpstreamSockets.forEach { runCatching { it.close() } }
             activeUpstreamSockets.clear()
         }
+        runCatching { socksBridge?.close() }
+        socksBridge = null
+        lastMeasuredLatencyMs = null
         packetProcessor?.stop()
         packetProcessor = null
         runCatching { tunInterface?.close() }
@@ -1316,44 +1390,32 @@ class GoatXrVpnService : VpnService() {
     }
 
     private fun buildNotification(text: String, strings: GoatStrings): Notification {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.vpn_notification_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = getString(R.string.vpn_notification_channel_desc)
-            }
-            manager.createNotificationChannel(channel)
-        }
-
-        val openIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val t = _telemetryState.value
+        val snapshot = VpnNotificationSnapshot(
+            title = strings.vpnNotifTitle,
+            stateLabel = text,
+            countryCode = t.countryCode,
+            countryName = t.countryName,
+            cityName = t.cityName,
+            exitIp = if (t.exitIpVerified) t.publicIp else "",
+            protocolLabel = t.protocol?.displayName.orEmpty(),
+            connectedSinceMs = t.connectedSinceEpochMs,
+            downloadBytesPerSec = t.downloadBytesPerSec,
+            uploadBytesPerSec = t.uploadBytesPerSec,
+            latencyMs = lastMeasuredLatencyMs,
+            isConnected = t.state == ConnectionState.CONNECTED
         )
-        val disconnectIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, GoatXrVpnService::class.java).apply { action = ACTION_DISCONNECT },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        return VpnNotificationBuilder.build(
+            context = this,
+            snapshot = snapshot,
+            strings = strings,
+            disconnectAction = ACTION_DISCONNECT
         )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(strings.vpnNotifTitle)
-            .setContentText(text)
-            .setContentIntent(openIntent)
-            .setOngoing(true)
-            .addAction(0, strings.btnDisconnect, disconnectIntent)
-            .build()
     }
 
     private fun updateNotification(text: String, strings: GoatStrings) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, buildNotification(text, strings))
+        manager.notify(VpnNotificationBuilder.NOTIFICATION_ID, buildNotification(text, strings))
     }
 
     companion object {
