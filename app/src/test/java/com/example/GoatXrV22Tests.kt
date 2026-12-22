@@ -106,12 +106,14 @@ class GoatXrV22Tests {
             VpnNotificationSnapshot(countryCode = "UN", countryName = "Unknown", cityName = "Unknown")
         )
         assertFalse(unknownHeader.contains("UN"))
-        assertEquals("GOATXR VPN", unknownHeader)
+        assertEquals("GOATXR VPN • --", unknownHeader)
 
         val deHeader = VpnNotificationBuilder.formatCountryHeader(
             VpnNotificationSnapshot(countryCode = "de", countryName = "Germany", cityName = "Frankfurt")
         )
-        assertEquals("GOATXR VPN • DE Germany — Frankfurt", deHeader)
+        assertEquals("GOATXR VPN • DE", deHeader)
+        assertFalse(deHeader.contains("Germany"))
+        assertFalse(deHeader.contains("Frankfurt"))
         assertEquals("8.0 Mbps", VpnNotificationBuilder.formatMbps(1_000_000L))
     }
 

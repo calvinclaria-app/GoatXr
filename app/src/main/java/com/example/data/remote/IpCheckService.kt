@@ -106,109 +106,236 @@ object IpCheckService {
         }
     }
 
+    /**
+     * Multi-provider Exit IP Intelligence probe (Amazon Check IP primary, IPify + Cloudflare Trace fallbacks).
+     * Note: when verifying traffic inside an active VPN TUN, pass `socketProtector = null` so the probe
+     * traverses the tunnel instead of bypassing it.
+     */
+    suspend fun verifyMultiProviderExitIp(
+        proxy: ProxyProfileEntity? = null,
+        connectTimeoutMs: Int = 8000,
+        readTimeoutMs: Int = 10000,
+        expectedTunnelActive: Boolean = false,
+        tunnelDataPlaneReady: Boolean = expectedTunnelActive,
+        directBaselineIpv4: String = "",
+        socketProtector: ((Socket) -> Boolean)? = null
+    ): GoatIpIntelligence.ExitIpVerificationResult = withContext(Dispatchers.IO) {
+        var bridge: LocalSocksHttpBridge? = null
+        val protectFailureRef = AtomicReference<SocketProtectionException?>(null)
+        return@withContext try {
+            val clientBuilder = OkHttpClient.Builder()
+                .connectTimeout(connectTimeoutMs.coerceIn(2000, 20000).toLong(), TimeUnit.MILLISECONDS)
+                .readTimeout(readTimeoutMs.coerceIn(2000, 25000).toLong(), TimeUnit.MILLISECONDS)
+                .retryOnConnectionFailure(false)
+
+            if (proxy != null && proxy.host.isNotBlank() && proxy.port in 1..65535) {
+                val variant = when (proxy.protocol.uppercase()) {
+                    "SOCKS5" -> UpstreamProxyVariant.SOCKS5
+                    "SOCKS4" -> UpstreamProxyVariant.SOCKS4A
+                    "HTTPS" -> UpstreamProxyVariant.HTTPS
+                    else -> UpstreamProxyVariant.HTTP
+                }
+                val password = KeystoreCryptoManager.decrypt(proxy.encryptedPassword)
+                val b = LocalSocksHttpBridge(
+                    upstreamHost = proxy.host,
+                    upstreamPort = proxy.port,
+                    variant = variant,
+                    username = proxy.username,
+                    password = password,
+                    sock4UserId = proxy.sock4UserId,
+                    connectTimeoutMs = connectTimeoutMs,
+                    readTimeoutMs = readTimeoutMs,
+                    relayIdleTimeoutMs = readTimeoutMs.coerceAtLeast(15_000),
+                    maxConcurrentClients = 8,
+                    socketProtector = { sock ->
+                        if (socketProtector == null) {
+                            true
+                        } else {
+                            val ok = socketProtector.invoke(sock)
+                            if (!ok) {
+                                protectFailureRef.compareAndSet(
+                                    null,
+                                    SocketProtectionException("VpnService.protect() returned false during multi-provider IP check")
+                                )
+                            }
+                            ok
+                        }
+                    }
+                )
+                bridge = b
+                val localPort = b.start()
+                clientBuilder.proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", localPort)))
+            }
+
+            val client = clientBuilder.build()
+            val probeResults = GoatIpIntelligence.DEFAULT_PROVIDERS.map { spec ->
+                probeSingleProvider(client, spec)
+            }
+
+            val spEx = protectFailureRef.get()
+            if (spEx != null) {
+                GoatIpIntelligence.ExitIpVerificationResult(
+                    status = GoatIpIntelligence.ExitIpVerificationStatus.FAILED,
+                    agreement = GoatIpIntelligence.ProviderAgreement.INSUFFICIENT,
+                    tunnelActive = false,
+                    providerResults = probeResults,
+                    checkedAtMs = System.currentTimeMillis(),
+                    summaryMessage = spEx.message ?: "Socket protection failed."
+                )
+            } else {
+                GoatIpIntelligence.evaluateProviders(
+                    results = probeResults,
+                    expectedTunnelActive = expectedTunnelActive,
+                    tunnelDataPlaneReady = tunnelDataPlaneReady,
+                    directBaselineIpv4 = directBaselineIpv4
+                )
+            }
+        } catch (e: Exception) {
+            GoatIpIntelligence.ExitIpVerificationResult(
+                status = GoatIpIntelligence.ExitIpVerificationStatus.FAILED,
+                agreement = GoatIpIntelligence.ProviderAgreement.INSUFFICIENT,
+                tunnelActive = false,
+                checkedAtMs = System.currentTimeMillis(),
+                summaryMessage = e.message ?: "Exit IP verification failed."
+            )
+        } finally {
+            runCatching { bridge?.close() }
+        }
+    }
+
+    private fun probeSingleProvider(
+        client: OkHttpClient,
+        spec: GoatIpIntelligence.ProviderSpec
+    ): GoatIpIntelligence.ProviderProbeResult {
+        val start = System.currentTimeMillis()
+        return try {
+            val req = Request.Builder()
+                .url(spec.url)
+                .header("User-Agent", "GoatXr/28.0")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                if (!resp.isSuccessful) {
+                    return GoatIpIntelligence.ProviderProbeResult(
+                        providerId = spec.id,
+                        providerName = spec.name,
+                        url = spec.url,
+                        latencyMs = elapsed,
+                        success = false,
+                        errorMessage = "HTTP ${resp.code}"
+                    )
+                }
+                val raw = resp.body?.string()?.take(32 * 1024).orEmpty()
+                val ip = if (spec.isTraceFormat) {
+                    GoatIpIntelligence.parseCloudflareTraceIp(raw)
+                } else {
+                    GoatIpIntelligence.parsePlainIp(raw)
+                }
+                val country = if (spec.isTraceFormat) {
+                    GoatIpIntelligence.parseCloudflareTraceCountry(raw)
+                } else {
+                    ""
+                }
+                if (ip == null) {
+                    GoatIpIntelligence.ProviderProbeResult(
+                        providerId = spec.id,
+                        providerName = spec.name,
+                        url = spec.url,
+                        latencyMs = elapsed,
+                        success = false,
+                        errorMessage = "Invalid or non-public IP response"
+                    )
+                } else {
+                    GoatIpIntelligence.ProviderProbeResult(
+                        providerId = spec.id,
+                        providerName = spec.name,
+                        url = spec.url,
+                        rawIp = ip,
+                        family = GoatIpIntelligence.detectFamily(ip),
+                        countryIso2 = country,
+                        latencyMs = elapsed,
+                        success = true
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            GoatIpIntelligence.ProviderProbeResult(
+                providerId = spec.id,
+                providerName = spec.name,
+                url = spec.url,
+                latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(1L),
+                success = false,
+                errorMessage = e.message?.take(80) ?: e.javaClass.simpleName
+            )
+        }
+    }
+
     private fun queryGeoChain(client: OkHttpClient): PublicIpInfo? {
-        // 1) ipwho.is — generous free GeoIP JSON with no API key
-        runCatching {
-            val req = Request.Builder()
-                .url("https://ipwho.is/")
-                .header("User-Agent", "GoatXr/8.1")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val raw = resp.body?.string()?.take(256 * 1024).orEmpty()
-                    val json = JSONObject(raw)
-                    val success = json.optBoolean("success", true)
-                    val ip = json.optString("ip").trim()
-                    if (success && ip.isNotBlank()) {
-                        return PublicIpInfo(
-                            ip = ip,
-                            countryCode = normalizeIsoOrEmpty(json.optString("country_code")),
-                            countryName = json.optString("country").trim(),
+        // V28 priority: 1) Amazon Check IP, 2) IPify, 3) Cloudflare Trace
+        var verifiedIp: String? = null
+        var verifiedCountry = ""
+
+        for (spec in GoatIpIntelligence.DEFAULT_PROVIDERS) {
+            val probe = probeSingleProvider(client, spec)
+            if (probe.success && probe.rawIp.isNotBlank()) {
+                verifiedIp = probe.rawIp
+                if (probe.countryIso2.isNotBlank()) {
+                    verifiedCountry = probe.countryIso2
+                }
+                break
+            }
+        }
+
+        if (verifiedIp != null) {
+            // Optional GeoIP enrichment — failure never hides a valid verified exit IP
+            var countryName = ""
+            var city = ""
+            var countryCode = verifiedCountry
+            runCatching {
+                val req = Request.Builder()
+                    .url("https://ipwho.is/$verifiedIp")
+                    .header("User-Agent", "GoatXr/28.0")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val raw = resp.body?.string()?.take(256 * 1024).orEmpty()
+                        val json = JSONObject(raw)
+                        if (json.optBoolean("success", true)) {
+                            val cc = normalizeIsoOrEmpty(json.optString("country_code"))
+                            if (cc.isNotBlank()) countryCode = cc
+                            countryName = json.optString("country").trim()
                             city = json.optString("city").trim()
-                        )
+                        }
                     }
                 }
             }
-        }
-
-        // 2) ipapi.co
-        runCatching {
-            val req = Request.Builder()
-                .url("https://ipapi.co/json/")
-                .header("User-Agent", "GoatXr/8.1")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val raw = resp.body?.string()?.take(256 * 1024).orEmpty()
-                    val json = JSONObject(raw)
-                    val ip = json.optString("ip").trim()
-                    if (ip.isNotBlank()) {
-                        return PublicIpInfo(
-                            ip = ip,
-                            countryCode = normalizeIsoOrEmpty(json.optString("country_code")),
-                            countryName = json.optString("country_name").trim(),
-                            city = json.optString("city").trim()
-                        )
+            if (countryCode.isBlank()) {
+                runCatching {
+                    val req = Request.Builder()
+                        .url("https://api.country.is/$verifiedIp")
+                        .header("User-Agent", "GoatXr/28.0")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val raw = resp.body?.string()?.take(64 * 1024).orEmpty()
+                            val json = JSONObject(raw)
+                            countryCode = normalizeIsoOrEmpty(json.optString("country"))
+                        }
                     }
                 }
             }
-        }
-
-        // 3) api.country.is
-        runCatching {
-            val req = Request.Builder()
-                .url("https://api.country.is/")
-                .header("User-Agent", "GoatXr/8.1")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val raw = resp.body?.string()?.take(64 * 1024).orEmpty()
-                    val json = JSONObject(raw)
-                    val ip = json.optString("ip").trim()
-                    val cc = normalizeIsoOrEmpty(json.optString("country"))
-                    if (ip.isNotBlank()) {
-                        return PublicIpInfo(
-                            ip = ip,
-                            countryCode = cc,
-                            countryName = "",
-                            city = ""
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4) api.ipify.org (exit IP only — never fabricates unverified country codes)
-        runCatching {
-            val req = Request.Builder()
-                .url("https://api.ipify.org?format=json")
-                .header("User-Agent", "GoatXr/8.1")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val raw = resp.body?.string()?.take(64 * 1024).orEmpty()
-                    val json = JSONObject(raw)
-                    val ip = json.optString("ip").trim()
-                    if (ip.isNotBlank()) {
-                        return PublicIpInfo(
-                            ip = ip,
-                            countryCode = "",
-                            countryName = "",
-                            city = ""
-                        )
-                    }
-                }
-            }
+            return PublicIpInfo(
+                ip = verifiedIp,
+                countryCode = countryCode,
+                countryName = countryName,
+                city = city
+            )
         }
 
         return null
     }
 
-    private fun normalizeIsoOrEmpty(raw: String?): String {
-        val code = raw?.trim()?.uppercase().orEmpty()
-        if (code.length != 2 || !code.all { it in 'A'..'Z' }) return ""
-        return if (code == "UN" || code == "XX" || code == "ZZ" || code == "T1") "" else code
-    }
+    private fun normalizeIsoOrEmpty(raw: String?): String = GoatIpIntelligence.sanitizeIso2(raw)
 }
 
 /**

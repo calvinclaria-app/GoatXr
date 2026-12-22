@@ -1,5 +1,29 @@
 # Changelog
 
+## Version 28.0 (versionCode 53 — local candidate; Play Console max check BLOCKED)
+
+### P0/P1 — Transport & GOAT IP Intelligence
+- **RFC 1928 SOCKS5 `UDP ASSOCIATE`**: Added `Socks5UdpAssociateClient` with TCP control + bound UDP relay, RFC 1929 optional auth, IPv4/Domain/IPv6 `ATYP` round-trip, wildcard bind resolution, relay source validation, non-zero `FRAG` rejection, fail-fast `protect()`, and coupled TCP/UDP teardown.
+- **Honest Per-Protocol UDP Capability**: Added `ProxyTester.probeUdpTransport(...)` and protocol matrix; `HTTP`/`HTTPS`/`SOCKS4` strictly report `udpSupported = false` and never claim UDP support.
+- **GOAT IP Intelligence**: Added `GoatIpIntelligence` and `IpCheckService.verifyMultiProviderExitIp(...)` prioritizing **Amazon Check IP** (`checkip.amazonaws.com`), **IPify** (`api.ipify.org`), and **Cloudflare Trace** (`cloudflare.com/cdn-cgi/trace`). Rejects private, loopback, link-local, CGNAT, ULA, multicast, doc, and HTML responses; separates IPv4 and IPv6; classifies `VERIFIED`/`PARTIAL`/`MISMATCH`/`ROUTE_BYPASS_SUSPECTED`/`FAILED` honestly.
+
+### P2 — Minecraft / Goat Gaming Mesh
+- **Fixed Failed TCP Probe Bug**: `GoatGamingMesh.probePeerReachability(...)` no longer reports failed TCP connects as `RELAYED` with `100%` loss — sets `UNVERIFIED` with `null` RTT and `null` loss.
+- **Minecraft Bedrock Profile & UDP Echo Probe**: Added `Minecraft (Bedrock)` (`UDP/19132`), sequence-numbered `GXMS` UDP echo probe (`probePeerUdpEcho`), `MeshMetricsCalculator` (RTT, jitter, sliding-window loss, byte-delta kbps), room lifecycle state machine (`MeshRoomLifecycleStage`), live peer metrics table UI, and explicit `RELAY NOT CONFIGURED` disclosure for WAN/CGNAT.
+
+### P3 — Privacy-Minimal VPN Notification & UI
+- **Minimal Private Notification**: `VpnNotificationBuilder` now shows ONLY the ISO-2 country code (`GX`/`--` fallback, never `UN`) and a single disconnect action, strips exit IP, city, full country name, protocol, ping, speeds, and `BigTextStyle`, and switches to `VISIBILITY_PRIVATE` with a generic `publicVersion` (`"GOATXR VPN"`).
+- **Dashboard & Dialog System**: Added compact **GOAT IP INTELLIGENCE** card to `DashboardScreen` (real values only) and extended `GoatConfirmDialog` with `GoatDialogType` (`CONFIRMATION`, `ERROR`, `WARNING`, `INFORMATION`), expandable redacted `details`, `destructive`, `dismissible`, and `isLoading` options.
+
+### Known External Blockers (Honest Status)
+- **Signed Release (`my-upload-key.jks` / GitHub Secrets)**: Not present (`NO_UPLOAD_KEY`) — debug APK/AAB builds only.
+- **Play Console `versionCode` Preflight**: `BLOCKED` (no Play Console access; local bumped from `52` to `53`).
+- **Native Cores**: `sing-box` (`libbox.aar`), `tun2socks`, and `OpenVPN 3` remain `CORE_MISSING` (never downloaded at runtime).
+- **WireGuard `kind == "VPN"` Service Hookup**: Bundled `.so` present, service path still requires device verification.
+- **WAN/CGNAT Gaming Relay**: `RELAY NOT CONFIGURED` (external relay backend required).
+
+---
+
 ## Version 8.1 (versionCode 51)
 
 ### Critical Fix (P0)

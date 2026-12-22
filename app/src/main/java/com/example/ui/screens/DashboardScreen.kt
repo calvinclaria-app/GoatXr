@@ -363,6 +363,66 @@ fun DashboardScreen(
             }
         }
 
+        // V28 Compact GOAT IP Intelligence Card (real values only; never fabricates IPs)
+        item {
+            val verifiedIso = com.example.data.remote.GoatIpIntelligence.sanitizeIso2(activeCountryCode).ifBlank { "—" }
+            val ipv4Display = if (isExitVerified && !telemetry.publicIp.contains(':')) telemetry.publicIp else "—"
+            val ipv6Display = telemetry.exitIpv6.ifBlank { if (isExitVerified && telemetry.publicIp.contains(':')) telemetry.publicIp else "—" }
+            val verificationLabel = when {
+                isExitVerified -> "Doğrulandı"
+                telemetry.exitIpStatus == "PARTIAL" -> "Kısmi"
+                telemetry.exitIpStatus == "MISMATCH" -> "Uyuşmazlık"
+                telemetry.exitIpStatus == "ROUTE_BYPASS_SUSPECTED" -> "Tünel Şüphesi"
+                telemetry.exitIpStatus == "FAILED" -> "Başarısız"
+                else -> "Doğrulanmadı"
+            }
+            val verificationColor = when {
+                isExitVerified -> EmeraldSafe
+                telemetry.exitIpStatus == "MISMATCH" || telemetry.exitIpStatus == "ROUTE_BYPASS_SUSPECTED" || telemetry.exitIpStatus == "FAILED" -> CrimsonAlert
+                telemetry.exitIpStatus == "PARTIAL" -> AmberWarn
+                else -> CyanElectric
+            }
+            val lastCheckedLabel = if (telemetry.exitIpCheckedAtMs > 0L) {
+                java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(telemetry.exitIpCheckedAtMs))
+            } else "—"
+            GoatGlassCard(
+                modifier = Modifier
+                    .widthIn(max = 640.dp)
+                    .testTag("goat_ip_intelligence_card")
+            ) {
+                SectionHeader(
+                    title = "GOAT IP INTELLIGENCE",
+                    subtitle = "Amazon Check IP • IPify • Cloudflare Trace",
+                    trailing = {
+                        StatusBadge(text = verificationLabel, color = verificationColor)
+                    }
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("IPv4", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
+                        Text(ipv4Display, style = MonoMetricStyle, color = tokens.cardContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Ülke (ISO)", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
+                        Text(verifiedIso, style = MonoMetricStyle, color = tokens.cardContentColor)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Tünel Durumu", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
+                        Text(if (isTunnelConnected) "Aktif" else "Kapalı", style = MaterialTheme.typography.bodySmall, color = if (isTunnelConnected) EmeraldSafe else tokens.cardSecondaryContentColor)
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("IPv6", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
+                        Text(ipv6Display, style = MonoMetricStyle, color = tokens.cardContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Sağlayıcı Uyumu", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
+                        Text(telemetry.providerAgreementLabel.ifBlank { "—" }, style = MaterialTheme.typography.bodySmall, color = tokens.cardContentColor)
+                        Spacer(Modifier.height(4.dp))
+                        Text("DNS / Son Test", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
+                        Text("${telemetry.dnsLeakStatusLabel.ifBlank { "NOT_TESTED" }} • $lastCheckedLabel", style = MaterialTheme.typography.bodySmall, color = tokens.cardSecondaryContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
         // Modern V8.5 Connection Failure Diagnostic Panel
         if (telemetry.state.isFailure) {
             item {

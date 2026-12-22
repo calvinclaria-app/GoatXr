@@ -38,7 +38,9 @@ data class ProxyProbeResult(
     val tcpLatencyMs: Int? = null,
     val handshakeDurationMs: Int? = null,
     val tunnelEstablishMs: Int? = null,
-    val endToEndResponseMs: Int? = null
+    val endToEndResponseMs: Int? = null,
+    val udpSupported: Boolean = false,
+    val udpDetail: String = ""
 )
 
 /**
@@ -48,6 +50,76 @@ data class ProxyProbeResult(
 object ProxyTester {
     private const val CONNECT_TIMEOUT_MS = 6000
     private const val READ_TIMEOUT_MS = 7000
+
+    /**
+     * Honestly tests UDP transport capability for a proxy profile.
+     * HTTP/HTTPS/SOCKS4 always return `udpSupported = false` with a clear explanation.
+     * SOCKS5 requires a real RFC 1928 UDP ASSOCIATE handshake (and echo verification when target is provided).
+     */
+    suspend fun probeUdpTransport(
+        profile: ProxyProfileEntity,
+        echoTargetHost: String = "",
+        echoTargetPort: Int = 0,
+        socketProtector: ((Socket) -> Boolean)? = null,
+        datagramProtector: ((java.net.DatagramSocket) -> Boolean)? = null,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = 4000
+    ): com.example.vpn.Socks5UdpAssociateResult = withContext(Dispatchers.IO) {
+        val proto = profile.protocol.uppercase()
+        if (proto != "SOCKS5") {
+            return@withContext com.example.vpn.Socks5UdpAssociateResult(
+                success = false,
+                errorCode = "UDP_NOT_SUPPORTED_BY_PROTOCOL",
+                detailTr = com.example.vpn.Socks5UdpAssociateClient.HTTP_NO_UDP_MESSAGE_TR
+            )
+        }
+        val password = KeystoreCryptoManager.decrypt(profile.encryptedPassword)
+        if (echoTargetHost.isNotBlank() && echoTargetPort in 1..65535) {
+            return@withContext com.example.vpn.Socks5UdpAssociateClient.probeUdpAssociateAndEcho(
+                proxyHost = profile.host,
+                proxyPort = profile.port,
+                username = profile.username,
+                password = password,
+                echoTargetHost = echoTargetHost,
+                echoTargetPort = echoTargetPort,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
+                socketProtector = socketProtector,
+                datagramProtector = datagramProtector
+            )
+        }
+        // Without an authorized echo server we only verify UDP ASSOCIATE negotiation, NEVER claiming echoVerified
+        val client = com.example.vpn.Socks5UdpAssociateClient(
+            proxyHost = profile.host,
+            proxyPort = profile.port,
+            username = profile.username,
+            password = password,
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs,
+            socketProtector = socketProtector,
+            datagramProtector = datagramProtector
+        )
+        client.use { c ->
+            c.openAssociation().fold(
+                onSuccess = { relay ->
+                    com.example.vpn.Socks5UdpAssociateResult(
+                        success = true,
+                        relayHost = relay.address?.hostAddress.orEmpty(),
+                        relayPort = relay.port,
+                        echoVerified = false,
+                        detailTr = "UDP ASSOCIATE yanıt verdi (${relay.address?.hostAddress}:${relay.port}); çift yönlü echo henüz doğrulanmadı."
+                    )
+                },
+                onFailure = { ex ->
+                    com.example.vpn.Socks5UdpAssociateResult(
+                        success = false,
+                        errorCode = if (ex.message?.contains("NO_UDP_ASSOCIATE") == true) "NO_UDP_ASSOCIATE" else "UDP_ASSOCIATE_FAILED",
+                        detailTr = ex.message ?: "SOCKS5 UDP ASSOCIATE başarısız."
+                    )
+                }
+            )
+        }
+    }
 
     suspend fun testProxy(
         profile: ProxyProfileEntity,

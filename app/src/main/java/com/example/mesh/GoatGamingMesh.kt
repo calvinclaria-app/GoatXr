@@ -6,10 +6,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class MeshRoutePreference(val labelTr: String) {
     LOWEST_LATENCY("En Düşük Gecikme"),
@@ -22,6 +30,16 @@ enum class MeshTransportType(val labelTr: String) {
     DIRECT("Doğrudan"),
     RELAYED("Röle Üzerinden"),
     UNVERIFIED("Doğrulanmadı")
+}
+
+enum class MeshRoomLifecycleStage(val labelTr: String) {
+    IDLE("Hazır"),
+    CREATING("Oluşturuluyor"),
+    DISCOVERING("Eş Aranıyor"),
+    WAITING_FOR_PEERS("Eş Bekleniyor"),
+    READY("Oda Hazır"),
+    FAILED("Başarısız"),
+    CANCELLED("İptal Edildi")
 }
 
 data class GameConnectionProfile(
@@ -44,12 +62,18 @@ data class MeshPeer(
     val revoked: Boolean = false,
     val transportType: MeshTransportType = MeshTransportType.UNVERIFIED,
     val measuredRttMs: Int? = null,
-    val packetLossPct: Int = 0,
+    val jitterMs: Int? = null,
+    val packetLossPct: Int? = null,
+    val downloadKbps: Double? = null,
+    val uploadKbps: Double? = null,
+    val probeProtocolLabel: String = "",
+    val rttSamplesMs: List<Int> = emptyList(),
     val lastCheckedMs: Long = 0L
 )
 
 data class MeshRoomState(
     val active: Boolean = false,
+    val lifecycleStage: MeshRoomLifecycleStage = MeshRoomLifecycleStage.IDLE,
     val roomId: String = "",
     val roomName: String = "",
     val inviteCode: String = "",
@@ -60,22 +84,76 @@ data class MeshRoomState(
     val routePreference: MeshRoutePreference = MeshRoutePreference.LOWEST_LATENCY,
     val peers: List<MeshPeer> = emptyList(),
     val lanIsolationEnabled: Boolean = true, // Never exposes unrelated LAN devices by default
-    val vpnSlotNoteTr: String = "Android aynı anda tek bir sistem VpnService yuvasına izin verir. Ana GoatXr VPN tüneli aktifken ikinci bir bağımsız sanal arayüz açılamaz.",
+    val relayConfigured: Boolean = false,
+    val relayStatusLabelTr: String = "RELAY NOT CONFIGURED",
+    val vpnSlotNoteTr: String = "Android aynı anda tek bir sistem VpnService yuvasına izin verir. Ana GoatXr VPN tüneli aktifken ikinci bir bağımsız sanal arayüz açılamaz. Uzak WAN/CGNAT eşleri için harici röle sunucusu gerekir (RELAY NOT CONFIGURED).",
     val statusMessageTr: String = "Oda oluşturulmadı."
 )
 
 /**
- * Goat Gaming Mesh — private authenticated room, peer approval, virtual IP assignment,
- * game profile routing, and real peer TCP reachability probe.
+ * Pure, testable calculators & honest formatters for Goat Gaming Mesh telemetry.
+ * Unmeasured metrics always render as "—" / "N/A" — never fake 0 ms or 0% loss.
+ */
+object MeshMetricsCalculator {
+    private const val MAX_RTT_WINDOW = 20
+
+    fun appendSample(existing: List<Int>, rttMs: Int): List<Int> {
+        val next = existing + rttMs.coerceAtLeast(1)
+        return if (next.size > MAX_RTT_WINDOW) next.takeLast(MAX_RTT_WINDOW) else next
+    }
+
+    /** Mean absolute difference between consecutive RTT samples (RFC-style jitter approximation). */
+    fun computeJitterMs(samples: List<Int>): Int? {
+        if (samples.size < 2) return null
+        var diffSum = 0.0
+        for (i in 1 until samples.size) {
+            diffSum += abs(samples[i] - samples[i - 1])
+        }
+        return (diffSum / (samples.size - 1)).roundToInt()
+    }
+
+    /** Sliding-window packet loss percentage (0..100), or null when nothing was sent. */
+    fun computePacketLossPct(sent: Int, received: Int): Int? {
+        if (sent <= 0) return null
+        val boundedReceived = received.coerceIn(0, sent)
+        val lost = sent - boundedReceived
+        return ((lost * 100.0) / sent).roundToInt().coerceIn(0, 100)
+    }
+
+    /** Computes throughput in kilobits/sec from real byte deltas and elapsed milliseconds. */
+    fun computeRateKbps(bytesDelta: Long, elapsedMs: Long): Double? {
+        if (bytesDelta < 0L || elapsedMs <= 0L) return null
+        return (bytesDelta * 8.0) / elapsedMs.toDouble()
+    }
+
+    fun formatMs(value: Int?): String = value?.let { "$it ms" } ?: "—"
+
+    fun formatPct(value: Int?): String = value?.let { "%$it" } ?: "N/A"
+
+    fun formatRate(downKbps: Double?, upKbps: Double?): String {
+        if (downKbps == null && upKbps == null) return "—"
+        val d = downKbps?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
+        val u = upKbps?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
+        return "↓$d / ↑$u kbps"
+    }
+}
+
+/**
+ * Goat Gaming Mesh V28 — private authenticated room, peer approval, virtual IP assignment,
+ * Minecraft Java (TCP/25565) & Bedrock (UDP/19132) profiles, honest TCP/UDP echo probes,
+ * and nullable real-only metrics.
  *
  * Security & honesty guarantees:
  * - Rooms are private by default with expiring invite codes.
  * - Unauthorized/unapproved peers are excluded from routing.
  * - Unrelated LAN devices are isolated by default.
- * - Never fabricates in-game ping measurements or promises universal LAN broadcast discovery.
+ * - Failed TCP/UDP probes NEVER claim RELAYED or fake 100% loss on single unverified attempts.
+ * - No relay server is bundled — WAN/CGNAT honestly displays RELAY NOT CONFIGURED.
  */
 object GoatGamingMesh {
     private val secureRandom = SecureRandom()
+    const val UDP_ECHO_MAGIC: Int = 0x47584D53 // "GXMS"
+    const val UDP_ECHO_PACKET_SIZE: Int = 16
 
     val builtInGameProfiles = listOf(
         GameConnectionProfile(
@@ -84,6 +162,13 @@ object GoatGamingMesh {
             defaultPort = 25565,
             protocolLabel = "TCP",
             discoveryNoteTr = "Doğrudan sunucu adresi olarak sanal IP:25565 girin. Çok noktaya yayın (LAN multicast) her ağda aktarılmaz."
+        ),
+        GameConnectionProfile(
+            id = "minecraft_bedrock",
+            name = "Minecraft (Bedrock)",
+            defaultPort = 19132,
+            protocolLabel = "UDP",
+            discoveryNoteTr = "Bedrock / BDS için UDP 19132 kullanılır. Doğrudan adres girin; NAT/CGNAT arkasında harici röle gerekir."
         ),
         GameConnectionProfile(
             id = "source_community",
@@ -104,12 +189,33 @@ object GoatGamingMesh {
     private val _state = MutableStateFlow(MeshRoomState())
     val state: StateFlow<MeshRoomState> = _state.asStateFlow()
 
-    fun createRoom(roomName: String, game: GameConnectionProfile = builtInGameProfiles.first(), nowMs: Long = System.currentTimeMillis()) {
+    fun buildUdpEchoPayload(seq: Int, sentNanos: Long = System.nanoTime()): ByteArray {
+        val buf = ByteBuffer.allocate(UDP_ECHO_PACKET_SIZE)
+        buf.putInt(UDP_ECHO_MAGIC)
+        buf.putInt(seq)
+        buf.putLong(sentNanos)
+        return buf.array()
+    }
+
+    fun matchesUdpEchoPayload(data: ByteArray, length: Int, expectedSeq: Int): Boolean {
+        if (length < UDP_ECHO_PACKET_SIZE || data.size < UDP_ECHO_PACKET_SIZE) return false
+        val buf = ByteBuffer.wrap(data, 0, length)
+        val magic = buf.int
+        val seq = buf.int
+        return magic == UDP_ECHO_MAGIC && seq == expectedSeq
+    }
+
+    fun createRoom(
+        roomName: String,
+        game: GameConnectionProfile = builtInGameProfiles.first(),
+        nowMs: Long = System.currentTimeMillis()
+    ) {
         val cleanName = roomName.trim().ifBlank { "GoatXr Oyun Odası" }.take(36)
         val roomId = "mesh_${UUID.randomUUID().toString().take(8)}"
         val code = generateInviteCode()
         _state.value = MeshRoomState(
             active = true,
+            lifecycleStage = MeshRoomLifecycleStage.WAITING_FOR_PEERS,
             roomId = roomId,
             roomName = cleanName,
             inviteCode = code,
@@ -171,6 +277,7 @@ object GoatGamingMesh {
         )
         _state.update {
             it.copy(
+                lifecycleStage = MeshRoomLifecycleStage.WAITING_FOR_PEERS,
                 peers = it.peers + peer,
                 statusMessageTr = "${peer.displayName} onay bekliyor ($assignedIp)."
             )
@@ -180,8 +287,11 @@ object GoatGamingMesh {
 
     fun approvePeer(peerId: String) {
         _state.update { s ->
+            val updated = s.peers.map { if (it.peerId == peerId && !it.revoked) it.copy(approved = true) else it }
+            val hasApproved = updated.any { it.approved && !it.revoked }
             s.copy(
-                peers = s.peers.map { if (it.peerId == peerId && !it.revoked) it.copy(approved = true) else it },
+                peers = updated,
+                lifecycleStage = if (hasApproved) MeshRoomLifecycleStage.READY else s.lifecycleStage,
                 statusMessageTr = "Eş onaylandı."
             )
         }
@@ -189,24 +299,63 @@ object GoatGamingMesh {
 
     fun removeOrRevokePeer(peerId: String) {
         _state.update { s ->
+            val remaining = s.peers.filterNot { it.peerId == peerId }
+            val nextStage = when {
+                !s.active -> MeshRoomLifecycleStage.IDLE
+                remaining.any { it.approved && !it.revoked } -> MeshRoomLifecycleStage.READY
+                else -> MeshRoomLifecycleStage.WAITING_FOR_PEERS
+            }
             s.copy(
-                peers = s.peers.filterNot { it.peerId == peerId },
+                peers = remaining,
+                lifecycleStage = nextStage,
                 statusMessageTr = "Eş odadan çıkarıldı ve erişimi iptal edildi."
             )
         }
     }
 
     fun disconnectRoom() {
-        _state.value = MeshRoomState(statusMessageTr = "Oda bağlantısı kesildi.")
+        _state.value = MeshRoomState(
+            lifecycleStage = MeshRoomLifecycleStage.CANCELLED,
+            statusMessageTr = "Oda bağlantısı kesildi."
+        )
     }
 
+    fun recordPeerTrafficSample(
+        peerId: String,
+        downBytesDelta: Long,
+        upBytesDelta: Long,
+        elapsedMs: Long
+    ) {
+        val down = MeshMetricsCalculator.computeRateKbps(downBytesDelta, elapsedMs)
+        val up = MeshMetricsCalculator.computeRateKbps(upBytesDelta, elapsedMs)
+        _state.update { s ->
+            s.copy(
+                peers = s.peers.map {
+                    if (it.peerId == peerId) it.copy(downloadKbps = down, uploadKbps = up) else it
+                }
+            )
+        }
+    }
+
+    /**
+     * Real TCP reachability probe.
+     * V28 fix: failed TCP connect sets UNVERIFIED with null RTT & null packet loss
+     * (never fabricates RELAYED or 100% loss).
+     */
     suspend fun probePeerReachability(peerId: String, timeoutMs: Int = 3000): Unit = withContext(Dispatchers.IO) {
         val peer = _state.value.peers.firstOrNull { it.peerId == peerId } ?: return@withContext
+        val now = System.currentTimeMillis()
         if (peer.endpointHost.isBlank() || peer.endpointPort !in 1..65535) {
             _state.update { s ->
                 s.copy(peers = s.peers.map {
-                    if (it.peerId == peerId) it.copy(measuredRttMs = null, transportType = MeshTransportType.UNVERIFIED, lastCheckedMs = System.currentTimeMillis())
-                    else it
+                    if (it.peerId == peerId) it.copy(
+                        measuredRttMs = null,
+                        jitterMs = null,
+                        packetLossPct = null,
+                        probeProtocolLabel = "TCP",
+                        transportType = MeshTransportType.UNVERIFIED,
+                        lastCheckedMs = now
+                    ) else it
                 })
             }
             return@withContext
@@ -221,18 +370,115 @@ object GoatGamingMesh {
             transport = MeshTransportType.DIRECT
         } catch (_: Exception) {
             rtt = null
-            transport = MeshTransportType.RELAYED
+            transport = MeshTransportType.UNVERIFIED
         } finally {
             runCatching { socket.close() }
         }
         _state.update { s ->
-            s.copy(peers = s.peers.map {
-                if (it.peerId == peerId) it.copy(
-                    measuredRttMs = rtt,
-                    transportType = transport,
-                    packetLossPct = if (rtt == null) 100 else 0,
-                    lastCheckedMs = System.currentTimeMillis()
-                ) else it
+            s.copy(peers = s.peers.map { current ->
+                if (current.peerId == peerId) {
+                    val samples = if (rtt != null) MeshMetricsCalculator.appendSample(current.rttSamplesMs, rtt) else current.rttSamplesMs
+                    current.copy(
+                        measuredRttMs = rtt,
+                        jitterMs = if (rtt != null) MeshMetricsCalculator.computeJitterMs(samples) else null,
+                        packetLossPct = null, // Single TCP handshake does not represent UDP packet loss
+                        probeProtocolLabel = "TCP",
+                        rttSamplesMs = samples,
+                        transportType = transport,
+                        lastCheckedMs = System.currentTimeMillis()
+                    )
+                } else current
+            })
+        }
+    }
+
+    /**
+     * Sequence-numbered UDP echo probe (for Minecraft Bedrock / UDP echo responders).
+     * Measures genuine RTT, jitter, and sliding-window packet loss.
+     * If no valid GXMS echo reply is received, marks peer UNVERIFIED (never fakes RELAYED).
+     */
+    suspend fun probePeerUdpEcho(
+        peerId: String,
+        timeoutMs: Int = 1500,
+        probeCount: Int = 3
+    ): Unit = withContext(Dispatchers.IO) {
+        val peer = _state.value.peers.firstOrNull { it.peerId == peerId } ?: return@withContext
+        val safeCount = probeCount.coerceIn(1, 10)
+        if (peer.endpointHost.isBlank() || peer.endpointPort !in 1..65535) {
+            _state.update { s ->
+                s.copy(peers = s.peers.map {
+                    if (it.peerId == peerId) it.copy(
+                        measuredRttMs = null,
+                        jitterMs = null,
+                        packetLossPct = null,
+                        probeProtocolLabel = "UDP",
+                        transportType = MeshTransportType.UNVERIFIED,
+                        lastCheckedMs = System.currentTimeMillis()
+                    ) else it
+                })
+            }
+            return@withContext
+        }
+
+        val collectedRtts = mutableListOf<Int>()
+        var sent = 0
+        var received = 0
+        var socket: DatagramSocket? = null
+        try {
+            val targetAddr = InetAddress.getByName(peer.endpointHost)
+            socket = DatagramSocket().apply {
+                soTimeout = timeoutMs.coerceIn(300, 5000)
+            }
+            val recvBuf = ByteArray(128)
+            for (seq in 1..safeCount) {
+                val payload = buildUdpEchoPayload(seq)
+                val outPkt = DatagramPacket(payload, payload.size, targetAddr, peer.endpointPort)
+                val t0 = System.nanoTime()
+                sent++
+                socket.send(outPkt)
+                try {
+                    val inPkt = DatagramPacket(recvBuf, recvBuf.size)
+                    socket.receive(inPkt)
+                    if (matchesUdpEchoPayload(inPkt.data, inPkt.length, seq)) {
+                        val rttMs = (((System.nanoTime() - t0) / 1_000_000.0).roundToInt()).coerceAtLeast(1)
+                        collectedRtts += rttMs
+                        received++
+                    }
+                } catch (_: SocketTimeoutException) {
+                    // Honest timeout — counted as lost probe in sliding window
+                }
+            }
+        } catch (_: Exception) {
+            // Network/DNS error — keep unverified
+        } finally {
+            runCatching { socket?.close() }
+        }
+
+        val avgRtt = if (collectedRtts.isNotEmpty()) collectedRtts.average().roundToInt() else null
+        val lossPct = if (sent > 0 && received > 0) {
+            MeshMetricsCalculator.computePacketLossPct(sent, received)
+        } else if (sent > 0 && received == 0) {
+            // Honest: no echo responder detected, leave UNVERIFIED and loss null so we don't confuse filtered/non-echo peers
+            null
+        } else null
+        val transport = if (received > 0) MeshTransportType.DIRECT else MeshTransportType.UNVERIFIED
+
+        _state.update { s ->
+            s.copy(peers = s.peers.map { current ->
+                if (current.peerId == peerId) {
+                    val merged = collectedRtts.fold(current.rttSamplesMs) { acc, sample ->
+                        MeshMetricsCalculator.appendSample(acc, sample)
+                    }
+                    current.copy(
+                        measuredRttMs = avgRtt,
+                        jitterMs = if (collectedRtts.isNotEmpty()) MeshMetricsCalculator.computeJitterMs(merged) else null,
+                        packetLossPct = lossPct,
+                        probeProtocolLabel = "UDP",
+                        rttSamplesMs = merged,
+                        transportType = transport,
+                        lastCheckedMs = System.currentTimeMillis()
+                    )
+                } else current
             })
         }
     }

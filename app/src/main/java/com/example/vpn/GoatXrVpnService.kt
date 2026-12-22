@@ -1404,17 +1404,17 @@ class GoatXrVpnService : VpnService() {
     private fun buildNotification(text: String, strings: GoatStrings): Notification {
         val t = _telemetryState.value
         val snapshot = VpnNotificationSnapshot(
-            title = strings.vpnNotifTitle,
-            stateLabel = text,
+            title = "GOATXR VPN",
+            stateLabel = "",
             countryCode = t.countryCode,
-            countryName = t.countryName,
-            cityName = t.cityName,
-            exitIp = if (t.exitIpVerified) t.publicIp else "",
-            protocolLabel = t.protocol?.displayName.orEmpty(),
-            connectedSinceMs = t.connectedSinceEpochMs,
-            downloadBytesPerSec = t.downloadBytesPerSec,
-            uploadBytesPerSec = t.uploadBytesPerSec,
-            latencyMs = lastMeasuredLatencyMs,
+            countryName = "",
+            cityName = "",
+            exitIp = "",
+            protocolLabel = "",
+            connectedSinceMs = 0L,
+            downloadBytesPerSec = 0L,
+            uploadBytesPerSec = 0L,
+            latencyMs = null,
             isConnected = t.state == ConnectionState.CONNECTED
         )
         return VpnNotificationBuilder.build(

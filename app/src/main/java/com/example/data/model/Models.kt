@@ -238,7 +238,12 @@ data class ConnectionTelemetry(
     val isExitCountryRestriction: Boolean = false,
     val isPartialRelay: Boolean = false,
     val relayScopeSummary: String = "",
-    val activeEngineLabel: String = ""
+    val activeEngineLabel: String = "",
+    val exitIpv6: String = "",
+    val exitIpStatus: String = "UNVERIFIED",
+    val providerAgreementLabel: String = "—",
+    val exitIpCheckedAtMs: Long = 0L,
+    val dnsLeakStatusLabel: String = "NOT_TESTED"
 )
 
 data class InstalledAppInfo(

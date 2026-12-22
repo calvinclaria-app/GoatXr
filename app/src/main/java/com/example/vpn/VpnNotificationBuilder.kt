@@ -38,10 +38,14 @@ data class VpnNotificationSnapshot(
 )
 
 /**
- * Premium V22.1/V22.2 Android VPN Notification Center builder.
- * - Renders a crisp high-res vector-style ISO badge Bitmap as LargeIcon (never blurry emoji; never displays "UN").
- * - Uses genuine live chronometer, real measured Mbps throughput, and real RTT ping only when available.
- * - Strictly uses PendingIntent.FLAG_IMMUTABLE for modern Android security.
+ * V28 Privacy-minimal Android VPN Notification builder.
+ *
+ * Strict privacy guarantees:
+ * - Displays ONLY the ISO-2 country code (e.g., "DE", "NL", or "--" fallback — NEVER "UN").
+ * - Displays NO exit IP, NO local IP, NO city, NO full country name, NO server host/port,
+ *   NO protocol, NO ping/latency, NO throughput speed, and NO expanded BigTextStyle.
+ * - Provides ONLY a single circular disconnect/stop action (PendingIntent.FLAG_IMMUTABLE).
+ * - Uses VISIBILITY_PRIVATE with a generic lock-screen publicVersion ("GOATXR VPN").
  */
 object VpnNotificationBuilder {
     const val CHANNEL_ID = "goatxr_vpn_channel"
@@ -58,29 +62,24 @@ object VpnNotificationBuilder {
                 description = context.getString(R.string.vpn_notification_channel_desc)
                 setShowBadge(false)
                 enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             }
             manager.createNotificationChannel(channel)
         }
     }
 
+    /**
+     * Privacy-minimal header: strictly "GOATXR VPN • ISO2" (or "GOATXR VPN • --" when unknown/UN).
+     * Never exposes city name, full country name, exit IP, host, port, or protocol.
+     */
     fun formatCountryHeader(snapshot: VpnNotificationSnapshot): String {
         val validIso = CountryFlagUtils.normalizeIsoCode(snapshot.countryCode)?.uppercase(Locale.US)
-        val country = snapshot.countryName.trim().takeIf { it.isNotBlank() && !it.equals("Unknown", true) }
-        val city = snapshot.cityName.trim().takeIf { it.isNotBlank() && !it.equals("Unknown", true) }
-        return buildString {
-            append("GOATXR VPN")
-            if (validIso != null) {
-                append(" • ").append(validIso)
-            }
-            if (country != null) {
-                append(" ").append(country)
-            }
-            if (city != null && !city.equals(country, true)) {
-                append(" — ").append(city)
-            }
-        }
+        return "GOATXR VPN • ${validIso ?: "--"}"
     }
 
+    /**
+     * Utility kept for in-app telemetry formatting (NOT placed in the system VPN notification).
+     */
     fun formatMbps(bytesPerSec: Long): String {
         val mbps = (bytesPerSec.coerceAtLeast(0L) * 8.0) / 1_000_000.0
         return String.format(Locale.US, "%.1f Mbps", mbps)
@@ -111,53 +110,40 @@ object VpnNotificationBuilder {
         )
 
         val validIso = CountryFlagUtils.normalizeIsoCode(snapshot.countryCode)?.uppercase(Locale.US)
+        val isoDisplay = validIso ?: "--"
         val headerTitle = formatCountryHeader(snapshot)
-        val compactContent = buildString {
-            append(snapshot.stateLabel.ifBlank {
-                if (snapshot.isConnected) strings.vpnNotifConnectedPrefix else strings.vpnNotifConnecting
-            })
-            if (snapshot.protocolLabel.isNotBlank()) {
-                append(" • ").append(snapshot.protocolLabel)
-            }
-            if (snapshot.isConnected && snapshot.latencyMs != null && snapshot.latencyMs > 0) {
-                append(" • ${snapshot.latencyMs} ms")
-            }
-        }
 
-        val expandedLines = buildList {
-            add(compactContent)
-            if (snapshot.isConnected && snapshot.exitIp.isNotBlank()) {
-                add("Çıkış IP: ${snapshot.exitIp}")
-            }
-            if (snapshot.isConnected) {
-                add("↓ ${formatMbps(snapshot.downloadBytesPerSec)}  •  ↑ ${formatMbps(snapshot.uploadBytesPerSec)}")
-            }
-        }.joinToString("\n")
-
-        val accentColor = if (snapshot.isConnected) Color.parseColor("#00D4FF") else Color.parseColor("#1D3557")
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        val publicVersion = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setLargeIcon(renderCountryBadgeBitmap(validIso, snapshot.isConnected))
-            .setColor(accentColor)
-            .setColorized(false)
-            .setContentTitle(headerTitle)
-            .setContentText(compactContent)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedLines))
-            .setContentIntent(openIntent)
+            .setContentTitle("GOATXR VPN")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .addAction(0, strings.btnDisconnect, disconnectIntent)
+            .build()
 
-        if (snapshot.isConnected && snapshot.connectedSinceMs > 0L) {
-            builder
-                .setShowWhen(true)
-                .setWhen(snapshot.connectedSinceMs)
-                .setUsesChronometer(true)
-        } else {
-            builder.setShowWhen(false)
-        }
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setLargeIcon(renderCountryBadgeBitmap(validIso, snapshot.isConnected))
+            .setColor(if (snapshot.isConnected) Color.parseColor("#00D4FF") else Color.parseColor("#1D3557"))
+            .setColorized(false)
+            .setContentTitle(headerTitle)
+            .setContentText(isoDisplay)
+            .setContentIntent(openIntent)
+            .setPublicVersion(publicVersion)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setUsesChronometer(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .addAction(
+                NotificationCompat.Action.Builder(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    strings.btnDisconnect,
+                    disconnectIntent
+                ).build()
+            )
 
         return builder.build()
     }

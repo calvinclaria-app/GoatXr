@@ -1,4 +1,4 @@
-# GoatXr (V8.1)
+# GoatXr (V28.0)
 
 **GoatXr** is an ad-free, open-source-first Android VPN/Proxy client, circumvention laboratory, remote Linux server operations hub, database center, remote web hosting studio, and Firebase-backed proxy & VPS/VDS marketplace built with Kotlin and Jetpack Compose.
 
@@ -6,7 +6,10 @@
 
 ## Key Capabilities
 
-### 1. VPN & DNS Circumvention Core (`app/src/main/java/com/example/vpn/`)
+### 1. VPN, SOCKS5 UDP & DNS Circumvention Core (`app/src/main/java/com/example/vpn/`)
+- **RFC 1928 SOCKS5 `UDP ASSOCIATE` (`Socks5UdpAssociateClient`)**: Real TCP control + bound UDP relay client with RFC 1929 optional auth, IPv4/Domain/IPv6 `ATYP` framing, wildcard bind resolution, relay source validation, non-zero `FRAG` rejection, and fail-fast `protect()`. `HTTP`/`HTTPS`/`SOCKS4` explicitly report no UDP support.
+- **GOAT IP Intelligence (`GoatIpIntelligence` + `IpCheckService`)**: Multi-provider Exit IP verification prioritizing `checkip.amazonaws.com`, `api.ipify.org`, and `cloudflare.com/cdn-cgi/trace`, with strict public-IP validation, IPv4/IPv6 separation, and `AGREED`/`DISAGREED`/`INSUFFICIENT` cross-checks.
+- **Privacy-Minimal VPN Notification (`VpnNotificationBuilder`)**: Displays only ISO-2 country code (`--`/`GX` fallback, never `UN`) and a single disconnect action, with `VISIBILITY_PRIVATE` and a generic lock-screen `publicVersion`.
 - **P0 `VpnService.protect()` & TUN Lifecycle Guarantee**: Establishes the Android TUN interface (`VpnService.Builder.establish()`) before protected upstream handshakes, pre-allocates TCP file descriptors (`SocketFdInitializer.ensureTcpFd`) before `VpnService.protect(socket)`, tracks `ProtectFailureContext` diagnostics, and handles `onRevoke()` / `onDestroy()` cleanly without ever falling back to unprotected sockets.
 - **Honest Tunnel vs. Exit-IP State**: Separates TUN/proxy handshake readiness from external exit-IP lookup verification, showing `"Connected — exit IP not verified"` (`Bağlandı — çıkış IP doğrulanmadı`) when the tunnel and upstream handshake succeed even if external IP-echo verification cannot complete.
 - **Multi-Transport DNS Resolution (`DnsCircumventionResolver`)**: Supports RFC 8484 DNS-over-HTTPS (DoH), RFC 7858 DNS-over-TLS (DoT port 853 with strict hostname verification), and standard UDP/53 with an optional circumvention fallback chain (`Active -> Cloudflare DoH -> Google DoH -> Quad9 DoH -> DoT -> UDP`).
@@ -17,13 +20,13 @@
 | Engine / Core | Upstream Reference | Status |
 |---|---|---|
 | WireGuard Go | `com.wireguard.android:tunnel` (bundled `.so` across 4 ABIs) | Bundled (`READY`) |
-| Local Scoped Proxy Bridge | Built-in `LocalSocksHttpBridge` (`SOCKS4/4a`, `SOCKS5`, `HTTP`, `HTTPS` TLS) | Bundled (`TCP + Protected DNS`, no raw UDP) |
+| Local Scoped Proxy Bridge | Built-in `LocalSocksHttpBridge` + `Socks5UdpAssociateClient` | Bundled (`HTTP/S`/`SOCKS4` TCP only; `SOCKS5` TCP + RFC 1928 `UDP ASSOCIATE`) |
 | sing-box (`libbox.aar`) | `github.com/singbox-libbox/libbox-android` | `CORE_MISSING` (not bundled) |
 | `tun2socks` | `github.com/xjasonlyu/tun2socks` | `CORE_MISSING` (not bundled) |
 | OpenVPN 3 | `github.com/OpenVPN/openvpn3` | `CORE_MISSING` (not bundled) |
 
-### Minecraft LAN / Bedrock & Transparent Region Policy
-- **Minecraft LAN (`MinecraftLanDiscovery`)**: Supports RakNet vs NetherNet (`BDS 26.60+`, UDP `7551`) detection, `server.properties` parsing (`server-port`, `server-portv6`, `server-udp-ports`), real local subnet inspection, AP/client isolation guidance, a 10-step world-load checklist, and an honest `NOT CONFIGURED` relay badge. Android 13+ RFC1918/link-local `excludeRoute` helper runs only on catch-all routes (never `allowBypass()`).
+### Minecraft LAN / Bedrock, Goat Gaming Mesh & Transparent Region Policy
+- **Minecraft LAN & Gaming Mesh (`MinecraftLanDiscovery` + `GoatGamingMesh`)**: Supports Java (`TCP/25565`) and Bedrock (`UDP/19132`), RakNet vs NetherNet (`BDS 26.60+`, UDP `7551`) detection, `server.properties` parsing, sequence-numbered `GXMS` UDP echo probe (real RTT, jitter, sliding-window loss, nullable unmeasured metrics), room lifecycle state machine, and an honest `RELAY NOT CONFIGURED` badge for WAN/CGNAT. Android 13+ RFC1918/link-local `excludeRoute` helper runs only on catch-all routes (never `allowBypass()`).
 - **Transparent Region Policy (`GeoAccessService` + `GoatRegionDialog`)**: Blanket/hardcoded regional blocking is disabled by default (`policyEnabled = false`). Enforcement activates only with explicit operator configuration, supports an emergency kill-switch, references EU Geo-blocking Regulation `(EU) 2018/302`, collects zero covert locale/SIM/timezone fingerprints, and omits raw IPs from audit summaries.
 
 ### 2. GoatXr File Center (`Settings > GoatXr File Center`)

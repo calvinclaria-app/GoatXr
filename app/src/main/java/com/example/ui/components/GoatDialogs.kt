@@ -25,9 +25,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,9 +41,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,8 +65,17 @@ import com.example.R
 import com.example.data.remote.GeoPolicyConfig
 import com.example.data.remote.RegionScope
 import com.example.ui.theme.AmberWarn
+import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CyanElectric
 import com.example.ui.theme.EmeraldSafe
+
+/** V28 unified dialog variants for GoatXr shared modal design system. */
+enum class GoatDialogType {
+    CONFIRMATION,
+    ERROR,
+    WARNING,
+    INFORMATION
+}
 
 /**
  * Reusable GoatXr dialog with the PG-13 compliant stylized horned Goat-Man mascot
@@ -76,9 +93,27 @@ fun GoatConfirmDialog(
     dismissLabel: String = "Kapat",
     badgeText: String? = null,
     badgeColor: Color = CyanElectric,
+    type: GoatDialogType = GoatDialogType.CONFIRMATION,
+    details: String? = null,
+    destructive: Boolean = false,
+    dismissible: Boolean = true,
+    isLoading: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val accentColor = when {
+        destructive || type == GoatDialogType.ERROR -> CrimsonAlert
+        type == GoatDialogType.WARNING -> AmberWarn
+        type == GoatDialogType.CONFIRMATION -> CyanElectric
+        else -> CyanElectric
+    }
+    val headerIcon = when (type) {
+        GoatDialogType.ERROR -> Icons.Rounded.ErrorOutline
+        GoatDialogType.WARNING -> Icons.Rounded.WarningAmber
+        GoatDialogType.CONFIRMATION -> Icons.Rounded.HelpOutline
+        GoatDialogType.INFORMATION -> Icons.Rounded.Info
+    }
+    var detailsExpanded by remember { mutableStateOf(false) }
     var lastActionAt by remember { mutableLongStateOf(0L) }
     fun guardDoubleTap(action: () -> Unit) {
         val now = System.currentTimeMillis()
@@ -89,10 +124,10 @@ fun GoatConfirmDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (dismissible && !isLoading) onDismiss() },
         properties = DialogProperties(
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
+            dismissOnBackPress = dismissible && !isLoading,
+            dismissOnClickOutside = dismissible && !isLoading,
             usePlatformDefaultWidth = false
         )
     ) {
@@ -117,7 +152,7 @@ fun GoatConfirmDialog(
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() },
-                        onClick = { guardDoubleTap(onDismiss) }
+                        onClick = { if (dismissible && !isLoading) guardDoubleTap(onDismiss) }
                     )
             )
 
@@ -138,9 +173,9 @@ fun GoatConfirmDialog(
                         1.dp,
                         Brush.linearGradient(
                             listOf(
-                                CyanElectric.copy(alpha = 0.65f),
+                                accentColor.copy(alpha = 0.65f),
                                 Color(0x4442A5F5),
-                                CyanElectric.copy(alpha = 0.25f)
+                                accentColor.copy(alpha = 0.25f)
                             )
                         )
                     ),
@@ -158,9 +193,9 @@ fun GoatConfirmDialog(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Info,
+                                    imageVector = headerIcon,
                                     contentDescription = null,
-                                    tint = CyanElectric,
+                                    tint = accentColor,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
@@ -169,15 +204,17 @@ fun GoatConfirmDialog(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            IconButton(
-                                onClick = { guardDoubleTap(onDismiss) },
-                                modifier = Modifier.testTag("goat_dialog_close_icon")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = dismissLabel,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            if (dismissible && !isLoading) {
+                                IconButton(
+                                    onClick = { guardDoubleTap(onDismiss) },
+                                    modifier = Modifier.testTag("goat_dialog_close_icon")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = dismissLabel,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
 
@@ -240,28 +277,77 @@ fun GoatConfirmDialog(
                             }
                         }
 
+                        if (!details.isNullOrBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(
+                                onClick = { detailsExpanded = !detailsExpanded },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("goat_dialog_details_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (detailsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (detailsExpanded) "Teknik Detayları Gizle" else "Teknik Detaylar")
+                            }
+                            if (detailsExpanded) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF071022),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = details,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         Spacer(Modifier.height(16.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
                         ) {
-                            OutlinedButton(
-                                onClick = { guardDoubleTap(onDismiss) },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("goat_dialog_dismiss_button")
-                            ) {
-                                Text(dismissLabel)
+                            if (dismissible) {
+                                OutlinedButton(
+                                    enabled = !isLoading,
+                                    onClick = { guardDoubleTap(onDismiss) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("goat_dialog_dismiss_button")
+                                ) {
+                                    Text(dismissLabel)
+                                }
                             }
                             Button(
+                                enabled = !isLoading,
                                 onClick = { guardDoubleTap(onConfirm) },
-                                colors = ButtonDefaults.buttonColors(containerColor = CyanElectric),
+                                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("goat_dialog_confirm_button")
                             ) {
-                                Text(confirmLabel, color = Color(0xFF04101E), fontWeight = FontWeight.Bold)
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = if (destructive) Color.White else Color(0xFF04101E)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text(
+                                    confirmLabel,
+                                    color = if (destructive || type == GoatDialogType.ERROR) Color.White else Color(0xFF04101E),
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
