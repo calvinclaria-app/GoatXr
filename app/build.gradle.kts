@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.goatxrvpn.qwkzmp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 51
-    versionName = "8.1"
+    versionCode = 52
+    versionName = "52.0"
     buildConfigField("boolean", "GOOGLE_SIGN_IN_ENABLED", "false")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
