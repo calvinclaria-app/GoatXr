@@ -44,10 +44,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.mesh.DiagnosticStepStatus
 import com.example.mesh.LanBridgeConnectionMode
 import com.example.mesh.LanPortServerManager
 import com.example.mesh.LanRoomVisibility
 import com.example.mesh.LanTransportMode
+import com.example.mesh.MinecraftLanDiscovery
 import com.example.mesh.SupportedGameEdition
 import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.StatusBadge
@@ -81,6 +83,11 @@ fun LanPortServerScreen(
     var joinCode by remember { mutableStateOf("") }
     var joinHost by remember { mutableStateOf(LanPortServerManager.detectLocalLanIp().ifBlank { "10.77.0.1" }) }
     var joinPort by remember { mutableStateOf("19132") }
+    var bdsPropsText by remember { mutableStateOf("") }
+    val localSubnet = remember { MinecraftLanDiscovery.detectLocalSubnetInfo() }
+    val worldChecklist = remember(hostState, localSubnet) {
+        MinecraftLanDiscovery.buildWorldLoadChecklist(config = hostState, subnet = localSubnet)
+    }
 
     fun copyText(label: String, value: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -114,11 +121,13 @@ fun LanPortServerScreen(
                     Text("GOATXR GAME BRIDGE", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     StatusBadge(
                         text = when {
-                            hostState.active && hostState.listenerVerified -> "DOĞRULANDI"
-                            hostState.active -> "HAZIR • TEST BEKLİYOR"
+                            hostState.connectionMode == LanBridgeConnectionMode.GOATXR_RELAY && hostState.relayBackendUrl.isBlank() -> "NOT CONFIGURED"
+                            hostState.active && hostState.listenerVerified -> "TCP DOĞRULANDI"
+                            hostState.active -> "HAZIR • UDP TEST BEKLİYOR"
                             else -> "KAPALI"
                         },
                         color = when {
+                            hostState.connectionMode == LanBridgeConnectionMode.GOATXR_RELAY && hostState.relayBackendUrl.isBlank() -> AmberWarn
                             hostState.active && hostState.listenerVerified -> EmeraldSafe
                             hostState.active -> CyanElectric
                             else -> AmberWarn
@@ -425,6 +434,94 @@ fun LanPortServerScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (joinState.peerIdentityVerified) EmeraldSafe else AmberWarn
                     )
+                }
+            }
+        }
+        item {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+                Text("Aynı Wi-Fi LAN & Bedrock (BDS server.properties)", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (localSubnet != null) {
+                        "Aktif alt ağ: ${localSubnet.interfaceName} • ${localSubnet.ipv4Address}/${localSubnet.prefixLength} (Davet kodu gerekmez)."
+                    } else {
+                        "Aktif Wi-Fi alt ağı tespit edilemedi."
+                    },
+                    style = MonoMetricStyle,
+                    color = CyanElectric
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = MinecraftLanDiscovery.AP_ISOLATION_WARNING_TR,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AmberWarn
+                )
+                if (hostState.selectedGame.edition == SupportedGameEdition.MINECRAFT_BEDROCK) {
+                    Spacer(Modifier.height(8.dp))
+                    val era = MinecraftLanDiscovery.detectBedrockTransport(serverVersion)
+                    Text(
+                        text = "Aktarım Sürümü: ${era.labelTr} — ${era.noteTr}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = bdsPropsText,
+                        onValueChange = { bdsPropsText = it },
+                        label = { Text("BDS server.properties yapıştır (server-port / server-udp-ports)") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth().testTag("bds_properties_input")
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val parsed = MinecraftLanDiscovery.parseBdsServerProperties(bdsPropsText)
+                            if (parsed.serverPort == null && parsed.udpRangeStart == null) {
+                                onShowMessage("Geçerli server-port veya server-udp-ports bulunamadı.")
+                            } else {
+                                LanPortServerManager.applyBdsProperties(parsed)
+                                parsed.serverPort?.let { tcpPortText = it.toString() }
+                                parsed.udpRangeStart?.let { udpPortText = it.toString() }
+                                parsed.udpRangeEnd?.let { udpEndText = it.toString() }
+                                onShowMessage("BDS port ayarları güncellendi.")
+                            }
+                        },
+                        modifier = Modifier.testTag("bds_apply_properties_button")
+                    ) { Text("Portları Uygula") }
+                }
+            }
+        }
+
+        item {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+                Text("10 Adımlı Dünya Yükleme Tanı Akışı", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                worldChecklist.forEach { step ->
+                    val color = when (step.status) {
+                        DiagnosticStepStatus.PASS -> EmeraldSafe
+                        DiagnosticStepStatus.WARN -> AmberWarn
+                        DiagnosticStepStatus.FAIL -> AmberWarn
+                        DiagnosticStepStatus.PENDING -> CyanElectric
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${step.order}. ${step.titleTr}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                text = step.detailTr,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        StatusBadge(text = step.status.badge, color = color)
+                    }
+                    Spacer(Modifier.height(6.dp))
                 }
             }
         }

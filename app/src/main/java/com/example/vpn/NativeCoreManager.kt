@@ -74,8 +74,9 @@ object NativeCoreManager {
         singBoxReadyOverride: Boolean? = null,
         openVpnReadyOverride: Boolean? = null
     ): List<NativeCoreDescriptor> {
-        val activeAbi = deviceAbis.firstOrNull { it in KNOWN_ABIS }
-        val abiSupported = deviceAbis.isEmpty() || activeAbi != null
+        val validAbis = TunEngineAdapter.filterValidNdkAbis(deviceAbis)
+        val activeAbi = validAbis.firstOrNull { it in KNOWN_ABIS }
+        val abiSupported = validAbis.isEmpty() || activeAbi != null
 
         val wgLoaded = wireGuardReadyOverride ?: isWireGuardCoreReady()
         val singBoxLoaded = singBoxReadyOverride ?: TunEngineAdapter.isSingBoxNativeLoaded
@@ -149,11 +150,11 @@ object NativeCoreManager {
                     else -> NativeCoreStatus.CORE_MISSING
                 },
                 licenseName = "GPL-3.0",
-                sourceOrigin = "Resmi libbox Android AAR (bu derlemede paketlenmedi)",
+                sourceOrigin = "Upstream: github.com/singbox-libbox/libbox-android (bu derlemede paketlenmedi)",
                 detailTr = if (singBoxLoaded) {
                     "sing-box yerel TUN çekirdeği aktif."
                 } else {
-                    "Resmi libbox.aar Maven Central üzerinde bulunmadığından bu APK'ya paketlenmedi."
+                    "Resmi halef repo (singbox-libbox/libbox-android) bu APK'da sabitlenmiş sürümle henüz paketlenmedi; eski singbox-android/libbox kullanımdan kaldırıldı."
                 }
             ),
             NativeCoreDescriptor(
@@ -161,7 +162,7 @@ object NativeCoreManager {
                 displayName = "tun2socks",
                 version = if (tun2SocksLoaded) "Bundled" else "Unbundled",
                 nativeLibraryPresent = tun2SocksLoaded,
-                supportedAbis = if (tun2SocksLoaded) deviceAbis else emptyList(),
+                supportedAbis = if (tun2SocksLoaded) validAbis else emptyList(),
                 supportedProtocols = listOf(ProtocolType.SOCKS4, ProtocolType.SOCKS5),
                 tunCapable = tun2SocksLoaded,
                 tcpSupported = tun2SocksLoaded,
@@ -169,15 +170,15 @@ object NativeCoreManager {
                 dnsSupported = false,
                 status = if (tun2SocksLoaded) NativeCoreStatus.CORE_READY else NativeCoreStatus.CORE_MISSING,
                 licenseName = "MIT / BSD",
-                sourceOrigin = "Yerel jniLibs/libtun2socks.so (paketlenmedi)",
-                detailTr = if (tun2SocksLoaded) "tun2socks yüklü." else "Bu derlemede libtun2socks.so mevcut değil."
+                sourceOrigin = "Upstream: github.com/xjasonlyu/tun2socks (paketlenmedi)",
+                detailTr = if (tun2SocksLoaded) "tun2socks FD modu yüklü." else "Bu derlemede libtun2socks.so mevcut değil; Play uyumluluğu gereği harici .so indirilmez."
             ),
             NativeCoreDescriptor(
                 id = "openvpn3_core",
                 displayName = "OpenVPN 3 Core",
                 version = if (openVpnLoaded) "Bundled" else "Unbundled",
                 nativeLibraryPresent = openVpnLoaded,
-                supportedAbis = if (openVpnLoaded) deviceAbis else emptyList(),
+                supportedAbis = if (openVpnLoaded) validAbis else emptyList(),
                 supportedProtocols = listOf(ProtocolType.OPENVPN),
                 tunCapable = openVpnLoaded,
                 tcpSupported = openVpnLoaded,
@@ -185,11 +186,11 @@ object NativeCoreManager {
                 dnsSupported = openVpnLoaded,
                 status = if (openVpnLoaded) NativeCoreStatus.CORE_READY else NativeCoreStatus.CORE_MISSING,
                 licenseName = "AGPL-3.0",
-                sourceOrigin = "Resmi OpenVPN 3 C++/NDK köprüsü (paketlenmedi)",
+                sourceOrigin = "Upstream: github.com/OpenVPN/openvpn3 (C++/NDK köprüsü paketlenmedi)",
                 detailTr = if (openVpnLoaded) {
                     "OpenVPN 3 yerel çekirdeği aktif (.ovpn profili gerektirir)."
                 } else {
-                    "OpenVPN 3 NDK köprüsü (libovpnexec.so) bu APK'da paketlenmedi."
+                    "OpenVPN 3 C++/NDK köprüsü (libovpnexec.so) bu APK'da paketlenmedi."
                 }
             )
         )

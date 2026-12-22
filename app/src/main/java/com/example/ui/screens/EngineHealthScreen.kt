@@ -91,15 +91,21 @@ fun EngineHealthScreen(
     ) {
         // Root cause & overall summary
         item {
+            val overallColor = when (healthSnapshot.overallState) {
+                EngineHealthState.ENGINE_READY -> EmeraldSafe
+                EngineHealthState.PARTIAL_READY, EngineHealthState.ENGINE_MISSING -> AmberWarn
+                EngineHealthState.ENGINE_INITIALIZING -> CyanElectric
+                EngineHealthState.ENGINE_FAILED, EngineHealthState.ENGINE_UNSUPPORTED -> CrimsonAlert
+            }
             GoatGlassCard(
                 modifier = Modifier.widthIn(max = 640.dp),
-                highlightBorder = if (healthSnapshot.fullDeviceTunAvailable) EmeraldSafe.copy(alpha = 0.6f) else AmberWarn.copy(alpha = 0.6f)
+                highlightBorder = overallColor.copy(alpha = 0.6f)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Rounded.Memory,
                         contentDescription = null,
-                        tint = if (healthSnapshot.fullDeviceTunAvailable) EmeraldSafe else AmberWarn
+                        tint = overallColor
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -109,7 +115,7 @@ fun EngineHealthScreen(
                     )
                     StatusBadge(
                         text = healthSnapshot.overallState.badgeText,
-                        color = if (healthSnapshot.fullDeviceTunAvailable) EmeraldSafe else AmberWarn
+                        color = overallColor
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -120,10 +126,47 @@ fun EngineHealthScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Cihaz ABI: ${healthSnapshot.deviceAbis.ifEmpty { listOf("bilinmiyor") }.joinToString(", ")}",
+                    text = "Geçerli NDK ABI: ${healthSnapshot.deviceAbis.ifEmpty { listOf("bilinmiyor") }.joinToString(", ")}",
                     style = MonoMetricStyle,
                     color = CyanElectric
                 )
+            }
+        }
+
+        // V24/V25 Per-Protocol Readiness Matrix
+        item {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+                Text("Protokol Hazırlık Matrisi", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                healthSnapshot.protocolMatrix.forEach { row ->
+                    val badgeColor = when (row.statusBadge) {
+                        "TUN READY" -> EmeraldSafe
+                        "TCP BRIDGE" -> CyanElectric
+                        "CORE_MISSING" -> AmberWarn
+                        else -> CrimsonAlert
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${row.protocol.displayName} → ${row.selectedEngineName}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "Kurulu=${if (row.installed) "E" else "H"} • ABI=${if (row.abiCompatible) "OK" else "X"} • " +
+                                    "TCP=${if (row.tcpSupported) "E" else "H"} • UDP=${if (row.udpSupported) "E" else "H"} • " +
+                                    "DNS=${if (row.dnsSupported) "E" else "H"} • TUN=${if (row.fullDeviceTun) "E" else "H"}",
+                                style = MonoMetricStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        StatusBadge(text = row.statusBadge, color = badgeColor)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
             }
         }
 
@@ -314,13 +357,19 @@ fun EngineHealthScreen(
 
                 endpointReport?.let { rep ->
                     Spacer(Modifier.height(10.dp))
-                    CompatCheckRow("Adres Geçerli", rep.addressValid)
+                    Text(
+                        text = "PROXY UÇ NOKTA TANILAMASI",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = CyanElectric
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    CompatCheckRow("Adres Ayrıştırıldı", rep.addressValid)
                     CompatCheckRow("DNS Çözümlendi", rep.dnsResolved)
                     CompatCheckRow("TCP Ulaşılabilir${rep.tcpLatencyMs?.let { " ($it ms)" } ?: ""}", rep.tcpReachable)
-                    CompatCheckRow("Protokol Tanındı", rep.protocolRecognized)
-                    CompatCheckRow("Kimlik Kabul Edildi", rep.authAccepted)
-                    CompatCheckRow("Tünel Destekleniyor (Çekirdek)", rep.tunnelSupported)
-                    CompatCheckRow("Tünel Kuruldu (Doğrulandı)", rep.tunnelEstablished)
+                    CompatCheckRow("Protokol El Sıkışması", rep.protocolRecognized)
+                    CompatCheckRow("Kimlik Doğrulama", rep.authAccepted)
+                    CompatCheckRow("Tam TUN Motoru Yüklü", rep.tunnelSupported)
+                    CompatCheckRow("Rotalar / Uçtan Uca Tünel", rep.tunnelEstablished)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = rep.detailTr,
@@ -349,7 +398,7 @@ fun EngineHealthScreen(
         items(healthSnapshot.reports, key = { it.engineId }) { r ->
             val color = when (r.healthState) {
                 EngineHealthState.ENGINE_READY -> EmeraldSafe
-                EngineHealthState.ENGINE_MISSING -> AmberWarn
+                EngineHealthState.PARTIAL_READY, EngineHealthState.ENGINE_MISSING -> AmberWarn
                 EngineHealthState.ENGINE_INITIALIZING -> CyanElectric
                 EngineHealthState.ENGINE_FAILED, EngineHealthState.ENGINE_UNSUPPORTED -> CrimsonAlert
             }

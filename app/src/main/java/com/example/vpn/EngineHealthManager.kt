@@ -4,7 +4,8 @@ import android.os.Build
 import com.example.data.model.ProtocolType
 
 enum class EngineHealthState(val badgeText: String, val labelTr: String) {
-    ENGINE_READY("ENGINE READY", "Motor Hazır"),
+    ENGINE_READY("ENGINE READY", "Tüm Çekirdekler Hazır"),
+    PARTIAL_READY("PARTIAL READY", "Kısmen Hazır"),
     ENGINE_INITIALIZING("ENGINE INITIALIZING", "Başlatılıyor"),
     ENGINE_MISSING("ENGINE MISSING", "Çekirdek Eksik"),
     ENGINE_FAILED("ENGINE FAILED", "Başlatma Hatası"),
@@ -24,8 +25,24 @@ data class EngineHealthReport(
     val tunCapable: Boolean,
     val tcpSupported: Boolean,
     val udpSupported: Boolean,
+    val dnsSupported: Boolean,
+    val licenseName: String,
+    val sourceOrigin: String,
     val startupResult: String,
     val rootCauseNoteTr: String
+)
+
+data class ProtocolReadinessRow(
+    val protocol: ProtocolType,
+    val selectedEngineName: String,
+    val installed: Boolean,
+    val abiCompatible: Boolean,
+    val tcpSupported: Boolean,
+    val udpSupported: Boolean,
+    val dnsSupported: Boolean,
+    val fullDeviceTun: Boolean,
+    val statusBadge: String,
+    val detailTr: String
 )
 
 data class EngineSystemHealthSnapshot(
@@ -34,97 +51,129 @@ data class EngineSystemHealthSnapshot(
     val fullDeviceTunAvailable: Boolean,
     val scopedHttpProxyAvailable: Boolean,
     val reports: List<EngineHealthReport>,
+    val protocolMatrix: List<ProtocolReadinessRow>,
     val coreNotFoundRootCauseTr: String,
     val inspectedAtMs: Long = System.currentTimeMillis()
 )
 
 /**
- * V17 Engine Health Manager.
- * Reports exact runtime packaging status for every supported core engine without fabricating
- * unbundled native libraries or claiming unsupported protocol capabilities.
+ * V24/V25 Engine Health Manager.
+ * Uses [NativeCoreManager.registry] as the single source of truth.
+ * Never reports a generic ENGINE READY badge when some protocol cores remain unbundled —
+ * reports PARTIAL READY accurately with a per-protocol capability matrix.
  */
 object EngineHealthManager {
+    const val PARTIAL_READY_SUMMARY_TR =
+        "WireGuard native çekirdeği (4 ABI: libwg-go.so, libwg-quick.so, libwg.so) ve Android 10+ kapsamlı HTTP/HTTPS + SOCKS4/4a/5 TCP köprüsü hazır. " +
+            "sing-box/libbox, tun2socks ve OpenVPN 3 çekirdekleri bu APK'da paketlenmediği için tam cihaz UDP TUN (SOCKS/VLESS/VMess/OpenVPN) şu an kullanılamaz."
+
     const val CORE_NOT_FOUND_ROOT_CAUSE_TR =
-        "Bu derlemede app/src/main/jniLibs altında yerel TUN çekirdek kütüphaneleri (libbox.so, tun2socks.so, wg-go.so, ovpnexec.so, gojni.so) paketlenmemiştir. " +
-            "SOCKS5/SOCKS4/WireGuard/OpenVPN seçildiğinde bağlantı denemesi öncesinde CORE_NOT_FOUND oluşur. " +
-            "Android 10+ üzerinde yalnızca HTTP/HTTPS için kapsamlı proxy + korumalı DNS rölesi kullanılabilir."
+        "Bu derlemede libbox.so (sing-box), libtun2socks.so ve libovpnexec.so (OpenVPN 3) paketlenmemiştir. " +
+            "WireGuard profili ve TCP-only HTTP/HTTPS/SOCKS4/5 köprüsü hazır; eksik çekirdekler için Play uyumluluğu gereği çalışma zamanında keyfi .so indirme yapılmaz."
 
     fun inspectAll(
         sdkInt: Int = Build.VERSION.SDK_INT,
         deviceAbis: List<String> = TunEngineAdapter.detectDeviceAbis(),
-        registry: List<CoreEngineSpec> = CoreCapabilityRegistry.snapshot(deviceAbis = deviceAbis)
+        registry: List<NativeCoreDescriptor> = NativeCoreManager.registry(
+            sdkInt = sdkInt,
+            deviceAbis = TunEngineAdapter.filterValidNdkAbis(deviceAbis)
+        )
     ): EngineSystemHealthSnapshot {
-        val activeAbi = deviceAbis.firstOrNull {
-            it in setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-        }
+        val validAbis = TunEngineAdapter.filterValidNdkAbis(deviceAbis)
+        val activeAbi = validAbis.firstOrNull()
+        val abiSupported = validAbis.isEmpty() || activeAbi != null
         val scopedHttpOk = sdkInt >= Build.VERSION_CODES.Q
 
-        val reports = registry.map { spec ->
-            val isBuiltInScoped = spec.id == "android_scoped_http"
-            val state = when {
-                isBuiltInScoped && scopedHttpOk -> EngineHealthState.ENGINE_READY
-                isBuiltInScoped && !scopedHttpOk -> EngineHealthState.ENGINE_UNSUPPORTED
-                deviceAbis.isNotEmpty() && activeAbi == null -> EngineHealthState.ENGINE_UNSUPPORTED
-                spec.initialized && spec.integrityStatus == EngineIntegrityStatus.VERIFIED_NATIVE ->
-                    EngineHealthState.ENGINE_READY
-                spec.integrityStatus == EngineIntegrityStatus.INTEGRITY_FAILED ->
-                    EngineHealthState.ENGINE_FAILED
-                else -> EngineHealthState.ENGINE_MISSING
-            }
-            val startupResult = when (state) {
-                EngineHealthState.ENGINE_READY -> if (isBuiltInScoped) {
-                    "Android VpnService.setHttpProxy + korumalı DNS hazır."
-                } else {
-                    "Yerel çekirdek başarıyla yüklendi (${activeAbi ?: "bilinen ABI"})."
-                }
-                EngineHealthState.ENGINE_INITIALIZING -> "Motor başlatılıyor..."
-                EngineHealthState.ENGINE_MISSING -> "Yerel kütüphane bu APK'da paketlenmemiş."
-                EngineHealthState.ENGINE_FAILED -> "Motor bütünlük veya başlatma kontrolünü geçemedi."
-                EngineHealthState.ENGINE_UNSUPPORTED -> if (isBuiltInScoped) {
-                    "Android 10 (API 29+) gerektirir."
-                } else {
-                    "Cihaz mimarisi (${deviceAbis.joinToString()}) desteklenmiyor."
-                }
+        val reports = registry.map { core ->
+            val state = when (core.status) {
+                NativeCoreStatus.CORE_READY -> EngineHealthState.ENGINE_READY
+                NativeCoreStatus.CORE_LOADING -> EngineHealthState.ENGINE_INITIALIZING
+                NativeCoreStatus.CORE_MISSING -> EngineHealthState.ENGINE_MISSING
+                NativeCoreStatus.CORE_UNSUPPORTED_ABI -> EngineHealthState.ENGINE_UNSUPPORTED
+                NativeCoreStatus.CORE_INITIALIZATION_FAILED,
+                NativeCoreStatus.CORE_INTEGRITY_FAILED -> EngineHealthState.ENGINE_FAILED
             }
             EngineHealthReport(
-                engineId = spec.id,
-                engineName = spec.name,
+                engineId = core.id,
+                engineName = core.displayName,
                 healthState = state,
-                version = spec.version,
-                supportedAbis = spec.supportedAbis,
+                version = core.version,
+                supportedAbis = core.supportedAbis,
                 activeAbi = activeAbi,
-                supportedProtocols = spec.supportedProtocols,
-                installed = spec.initialized || isBuiltInScoped,
-                initialized = spec.initialized || (isBuiltInScoped && scopedHttpOk),
-                tunCapable = spec.tunCapable,
-                tcpSupported = spec.tcpSupported && (!isBuiltInScoped || scopedHttpOk),
-                udpSupported = spec.udpSupported,
-                startupResult = startupResult,
+                supportedProtocols = core.supportedProtocols,
+                installed = core.nativeLibraryPresent,
+                initialized = core.status == NativeCoreStatus.CORE_READY,
+                tunCapable = core.tunCapable,
+                tcpSupported = core.tcpSupported,
+                udpSupported = core.udpSupported,
+                dnsSupported = core.dnsSupported,
+                licenseName = core.licenseName,
+                sourceOrigin = core.sourceOrigin,
+                startupResult = core.detailTr,
                 rootCauseNoteTr = if (state == EngineHealthState.ENGINE_MISSING) {
-                    "Uç nokta henüz denenmeden çekirdek eksikliği nedeniyle tam cihaz TUN başlatılamaz."
+                    "Eksik yerel çekirdek (${core.sourceOrigin})."
                 } else {
-                    spec.sourceNote
+                    core.sourceOrigin
                 }
             )
         }
 
+        val matrixProtocols = listOf(
+            ProtocolType.WIREGUARD,
+            ProtocolType.HTTP,
+            ProtocolType.HTTPS,
+            ProtocolType.SOCKS5,
+            ProtocolType.SOCKS4,
+            ProtocolType.OPENVPN,
+            ProtocolType.SHADOWSOCKS,
+            ProtocolType.V2RAY
+        )
+        val matrix = matrixProtocols.map { proto ->
+            val selection = NativeCoreManager.selectBestEngine(proto, registry)
+            val core = selection.selectedCore
+            val ready = selection.isReadyForTunnel && core != null
+            val fullTun = ready && core.tunCapable
+            val badge = when {
+                fullTun -> "TUN READY"
+                ready && selection.isScopedProxyFallback -> "TCP BRIDGE"
+                core?.status == NativeCoreStatus.CORE_UNSUPPORTED_ABI -> "ABI_UNSUPPORTED"
+                core?.status == NativeCoreStatus.CORE_INITIALIZATION_FAILED -> "INIT_FAILED"
+                else -> "CORE_MISSING"
+            }
+            ProtocolReadinessRow(
+                protocol = proto,
+                selectedEngineName = core?.displayName ?: "Yok",
+                installed = core?.nativeLibraryPresent == true,
+                abiCompatible = abiSupported && (core?.supportedAbis?.isEmpty() != false || activeAbi == null || activeAbi in core.supportedAbis),
+                tcpSupported = ready && core.tcpSupported,
+                udpSupported = ready && core.udpSupported,
+                dnsSupported = ready && core.dnsSupported,
+                fullDeviceTun = fullTun,
+                statusBadge = badge,
+                detailTr = selection.explanationTr
+            )
+        }
+
+        val readyCount = matrix.count { it.statusBadge == "TUN READY" || it.statusBadge == "TCP BRIDGE" }
         val fullTunAvailable = reports.any { it.tunCapable && it.healthState == EngineHealthState.ENGINE_READY }
         val overall = when {
-            fullTunAvailable -> EngineHealthState.ENGINE_READY
-            scopedHttpOk -> EngineHealthState.ENGINE_MISSING // Honest: scoped HTTP ready, full TUN core missing
+            readyCount == matrix.size && fullTunAvailable -> EngineHealthState.ENGINE_READY
+            readyCount > 0 -> EngineHealthState.PARTIAL_READY
+            scopedHttpOk -> EngineHealthState.PARTIAL_READY
             else -> EngineHealthState.ENGINE_UNSUPPORTED
         }
 
         return EngineSystemHealthSnapshot(
             overallState = overall,
-            deviceAbis = deviceAbis,
+            deviceAbis = validAbis,
             fullDeviceTunAvailable = fullTunAvailable,
             scopedHttpProxyAvailable = scopedHttpOk,
             reports = reports,
-            coreNotFoundRootCauseTr = if (fullTunAvailable) {
-                "Uyumlu yerel TUN motoru mevcut."
-            } else {
-                CORE_NOT_FOUND_ROOT_CAUSE_TR
+            protocolMatrix = matrix,
+            coreNotFoundRootCauseTr = when (overall) {
+                EngineHealthState.ENGINE_READY -> "Tüm protokoller için uyumlu yerel TUN motoru yüklü."
+                EngineHealthState.PARTIAL_READY -> PARTIAL_READY_SUMMARY_TR
+                else -> CORE_NOT_FOUND_ROOT_CAUSE_TR
             }
         )
     }

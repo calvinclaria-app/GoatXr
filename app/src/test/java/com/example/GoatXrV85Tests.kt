@@ -40,12 +40,13 @@ class GoatXrV85Tests {
 
     @Test
     fun `region policy never blocks solely on device locale when network country is missing`() {
+        val activePolicy = GeoPolicyConfig(policyEnabled = true, legalReviewApproved = true)
         val decision = GeoAccessService.evaluateAccessDecision(
             networkCountryCode = "UN",
             networkCountryName = "Unknown",
             publicIp = "",
             secondaryLocaleCountry = "DE",
-            policy = GeoPolicyConfig()
+            policy = activePolicy
         )
         assertTrue(decision is GeoPolicyDecision.VerificationError)
 
@@ -54,7 +55,7 @@ class GoatXrV85Tests {
             networkCountryName = "United States",
             publicIp = "203.0.113.10",
             secondaryLocaleCountry = "DE",
-            policy = GeoPolicyConfig()
+            policy = activePolicy
         )
         assertTrue(allowedWithLocaleMismatch is GeoPolicyDecision.Allowed)
         assertTrue((allowedWithLocaleMismatch as GeoPolicyDecision.Allowed).localeMismatchWarning)
@@ -64,7 +65,7 @@ class GoatXrV85Tests {
             networkCountryName = "Germany",
             publicIp = "198.51.100.22",
             secondaryLocaleCountry = "US",
-            policy = GeoPolicyConfig()
+            policy = activePolicy
         )
         assertTrue(blocked is GeoPolicyDecision.Blocked)
     }

@@ -8,6 +8,7 @@ import com.example.vpn.ConnectionPipelineStage
 import com.example.vpn.CoreCapabilityRegistry
 import com.example.vpn.EngineHealthManager
 import com.example.vpn.EngineHealthState
+import com.example.vpn.NativeCoreManager
 import com.example.vpn.PipelineLogEntry
 import com.example.vpn.SmartRecoveryMode
 import com.example.vpn.V17AdaptiveConnectionEngine
@@ -29,29 +30,24 @@ class GoatXrV17Tests {
     }
 
     @Test
-    fun `engine health manager honestly reports unbundled native cores and root cause`() {
-        val registry = CoreCapabilityRegistry.snapshot(
-            deviceAbis = listOf("arm64-v8a"),
-            singBoxLoaded = false,
-            tun2SocksLoaded = false,
-            wireGuardLoaded = false,
-            openVpnLoaded = false,
-            v2rayLoaded = false
+    fun `engine health manager honestly reports partial readiness and missing native cores`() {
+        val registry = NativeCoreManager.registry(
+            sdkInt = 34,
+            deviceAbis = listOf("arm64-v8a")
         )
         val snap = EngineHealthManager.inspectAll(
             sdkInt = 34,
             deviceAbis = listOf("arm64-v8a"),
             registry = registry
         )
-        assertFalse(snap.fullDeviceTunAvailable)
         assertTrue(snap.scopedHttpProxyAvailable)
-        assertEquals(EngineHealthState.ENGINE_MISSING, snap.overallState)
-        assertTrue(snap.coreNotFoundRootCauseTr.contains("jniLibs"))
-        assertTrue(snap.coreNotFoundRootCauseTr.contains("CORE_NOT_FOUND"))
+        assertEquals(EngineHealthState.PARTIAL_READY, snap.overallState)
+        assertTrue(snap.coreNotFoundRootCauseTr.contains("sing-box"))
+        assertTrue(snap.protocolMatrix.isNotEmpty())
 
-        val socks5Report = snap.reports.first { it.engineId == "libbox_singbox" }
-        assertEquals(EngineHealthState.ENGINE_MISSING, socks5Report.healthState)
-        assertFalse(socks5Report.tunCapable)
+        val singBoxReport = snap.reports.first { it.engineId == "sing_box_libbox" }
+        assertEquals(EngineHealthState.ENGINE_MISSING, singBoxReport.healthState)
+        assertFalse(singBoxReport.tunCapable && singBoxReport.initialized)
     }
 
     @Test

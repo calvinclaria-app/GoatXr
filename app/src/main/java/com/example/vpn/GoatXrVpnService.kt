@@ -496,7 +496,9 @@ class GoatXrVpnService : VpnService() {
                 return
             }
             is GeoPolicyDecision.Allowed -> {
-                if (GeoAccessService.isCountryBlocked(proxy.countryCode, geoDecision.policy.blockedExitCountries)) {
+                if (geoDecision.policy.isEnforcementActive() &&
+                    GeoAccessService.isCountryBlocked(proxy.countryCode, geoDecision.policy.blockedExitCountries)
+                ) {
                     emitError(
                         profileId = proxy.id,
                         profileName = proxy.name,
@@ -699,6 +701,14 @@ class GoatXrVpnService : VpnService() {
                     }
                 }
             }
+
+            // Safe Android 13+ LAN exclusion hook (only activates when catch-all routes are present; never uses allowBypass()).
+            VpnLanRouteHelper.applyLanExclusionsIfSupported(
+                builder = builder,
+                sdkInt = Build.VERSION.SDK_INT,
+                hasCatchAllIpv4Route = false,
+                hasCatchAllIpv6Route = false
+            )
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val bypassList = listOf("localhost", "127.0.0.1", "::1")
@@ -932,7 +942,9 @@ class GoatXrVpnService : VpnService() {
         val exitInfo = ipCheck.getOrNull()
         if (exitInfo != null) {
             val currentPolicy = geoService.fetchPolicyFromBackend()
-            if (GeoAccessService.isCountryBlocked(exitInfo.countryCode, currentPolicy.blockedExitCountries)) {
+            if (currentPolicy.isEnforcementActive() &&
+                GeoAccessService.isCountryBlocked(exitInfo.countryCode, currentPolicy.blockedExitCountries)
+            ) {
                 emitError(
                     profileId = proxy.id,
                     profileName = proxy.name,

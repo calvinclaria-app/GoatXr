@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,6 +66,7 @@ fun RestrictedRegionBanner(
     val isConfirmedBlocked = decision is GeoPolicyDecision.Blocked
     val accent = if (isConfirmedBlocked) CrimsonAlert else AmberWarn
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showRegionDetailsDialog by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier
@@ -133,11 +136,24 @@ fun RestrictedRegionBanner(
                 OutlinedButton(
                     onClick = onRetry,
                     enabled = !isBusy,
-                    modifier = Modifier.testTag("region_banner_retry_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("region_banner_retry_button")
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(if (isTr) "Tekrar Doğrula" else "Re-check")
+                }
+
+                OutlinedButton(
+                    onClick = { showRegionDetailsDialog = true },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("region_banner_details_button")
+                ) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isTr) "Politika Detayı" else "Policy Info")
                 }
 
                 if (isConfirmedBlocked) {
@@ -191,6 +207,21 @@ fun RestrictedRegionBanner(
                     Text(if (isTr) "Vazgeç" else "Cancel")
                 }
             }
+        )
+    }
+
+    if (showRegionDetailsDialog) {
+        val (countryCode, countryName, policy) = when (decision) {
+            is GeoPolicyDecision.Blocked -> Triple(decision.detectedCountryCode, decision.detectedCountryName, decision.policy)
+            is GeoPolicyDecision.VerificationError -> Triple("UN", if (isTr) "Doğrulanmadı" else "Unverified", decision.policy)
+            else -> Triple("UN", "Unknown", com.example.data.remote.GeoPolicyConfig.DEFAULT_SAFE_POLICY)
+        }
+        GoatRegionDialog(
+            detectedCountryCode = countryCode,
+            detectedCountryName = countryName,
+            policy = policy,
+            isBlocked = isConfirmedBlocked,
+            onDismiss = { showRegionDetailsDialog = false }
         )
     }
 }

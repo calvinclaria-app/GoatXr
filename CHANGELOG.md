@@ -16,6 +16,14 @@
 ### Database & Compatibility
 - Upgraded Room schema `version = 4 -> 5` with non-destructive `MIGRATION_4_5` preserving all existing V5.0 data.
 
+### V24 Network & Core Repair (Same Release Track: 8.1 / versionCode 51)
+- **Engine Health & ABI Matrix**: Consolidated `EngineHealthManager` on `NativeCoreManager.registry()`, replaced generic `ENGINE READY` with honest `PARTIAL READY` when only WireGuard Go and scoped proxy bridge are ready, removed stale `"wg-go.so unbundled"` text, filtered removed `armeabi` ABI, and updated upstream references (`singbox-libbox/libbox-android`, `xjasonlyu/tun2socks`, `OpenVPN/openvpn3`).
+- **HTTP 405 Proxy Diagnostic Fix**: Replaced `OPTIONS /` in `V17AdaptiveConnectionEngine` with strict `CONNECT api.ipify.org:443 HTTP/1.1` (plus strict TLS + hostname verification for `HTTPS`) and explicit status classification for `200`, `407`, `403`, `405`, and malformed responses.
+- **Minecraft LAN Discovery & Safe Routes**: Added `MinecraftLanDiscovery` (RakNet vs NetherNet `26.60+`/UDP `7551`, BDS `server.properties` parser, subnet info, AP/client isolation disclosure, 10-step world-load checklist, `NOT CONFIGURED` relay badge) and `VpnLanRouteHelper` (Android 13+ RFC1918/`fe80::/10` exclusion helper without `allowBypass()`).
+- **Transparent Region Policy & Mascot Dialog**: Added `policyEnabled`, `emergencyDisable`, `legalReviewApproved`, `policyVersion`, `EU (EU) 2018/302` notice, and raw-IP-free audit summaries to `GeoAccessService`, removed covert locale transmission, and built reusable PG-13 compliant `GoatConfirmDialog` / `GoatRegionDialog`.
+- **CI/CD Checksums & Release Gating**: Added `pull_request` trigger, `SHA256SUMS.txt` verification, and conditional secret-gated signed release APK/AAB jobs in `.github/workflows/build-apk.yml`.
+- **Baphomet 9:16 Intro & Local Bridge Hardening**: Bundled `res/raw/baphomet_intro.mp4` with Mute/Unmute, Replay, and lifecycle pause/resume; upgraded `LocalSocksHttpBridge`, `ProxyTester`, and `IpCheckService` (removed global `Authenticator.setDefault`).
+
 ---
 
 ## Version 5.0

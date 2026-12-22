@@ -11,7 +11,20 @@
 - **Honest Tunnel vs. Exit-IP State**: Separates TUN/proxy handshake readiness from external exit-IP lookup verification, showing `"Connected — exit IP not verified"` (`Bağlandı — çıkış IP doğrulanmadı`) when the tunnel and upstream handshake succeed even if external IP-echo verification cannot complete.
 - **Multi-Transport DNS Resolution (`DnsCircumventionResolver`)**: Supports RFC 8484 DNS-over-HTTPS (DoH), RFC 7858 DNS-over-TLS (DoT port 853 with strict hostname verification), and standard UDP/53 with an optional circumvention fallback chain (`Active -> Cloudflare DoH -> Google DoH -> Quad9 DoH -> DoT -> UDP`).
 - **24-Category Connection Diagnostics (`ConnectionErrorClassifier` + `DiagnosticRedactor`)**: Assigns structured `V8_*` diagnostic codes across all 24 categories and pairs them with live lifecycle snapshots, `Socket Protect Self-Check`, and IPv4/IPv6 reachability probes in `ConnectionLabScreen`.
-- **Honest Protocol Engine Reporting (`TunEngineAdapter`)**: Reports accurately whether native JNI engines (`libtun2socks`, `libwg-go`, `libovpnexec`, `libgojni`) are linked. On Android 10+, HTTP/HTTPS uses `VpnService.Builder.setHttpProxy` plus protected DNS relay with clear partial-relay status; protocols without a bundled native core never report a fake `CONNECTED` state.
+- **Honest Protocol Engine Reporting (`NativeCoreManager` + `EngineHealthManager` + `TunEngineAdapter`)**: Reports `PARTIAL READY` when WireGuard Go (`wireguard-android`) and the scoped local `HTTP`/`HTTPS`/`SOCKS4`/`SOCKS5` bridge are available while `libbox-android` (sing-box), `tun2socks`, and `OpenVPN 3` are unbundled (`CORE_MISSING`). Filters valid NDK ABIs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and never downloads unverified binaries at runtime.
+
+### Engine Matrix (Honest Status)
+| Engine / Core | Upstream Reference | Status |
+|---|---|---|
+| WireGuard Go | `com.wireguard.android:tunnel` (bundled `.so` across 4 ABIs) | Bundled (`READY`) |
+| Local Scoped Proxy Bridge | Built-in `LocalSocksHttpBridge` (`SOCKS4/4a`, `SOCKS5`, `HTTP`, `HTTPS` TLS) | Bundled (`TCP + Protected DNS`, no raw UDP) |
+| sing-box (`libbox.aar`) | `github.com/singbox-libbox/libbox-android` | `CORE_MISSING` (not bundled) |
+| `tun2socks` | `github.com/xjasonlyu/tun2socks` | `CORE_MISSING` (not bundled) |
+| OpenVPN 3 | `github.com/OpenVPN/openvpn3` | `CORE_MISSING` (not bundled) |
+
+### Minecraft LAN / Bedrock & Transparent Region Policy
+- **Minecraft LAN (`MinecraftLanDiscovery`)**: Supports RakNet vs NetherNet (`BDS 26.60+`, UDP `7551`) detection, `server.properties` parsing (`server-port`, `server-portv6`, `server-udp-ports`), real local subnet inspection, AP/client isolation guidance, a 10-step world-load checklist, and an honest `NOT CONFIGURED` relay badge. Android 13+ RFC1918/link-local `excludeRoute` helper runs only on catch-all routes (never `allowBypass()`).
+- **Transparent Region Policy (`GeoAccessService` + `GoatRegionDialog`)**: Blanket/hardcoded regional blocking is disabled by default (`policyEnabled = false`). Enforcement activates only with explicit operator configuration, supports an emergency kill-switch, references EU Geo-blocking Regulation `(EU) 2018/302`, collects zero covert locale/SIM/timezone fingerprints, and omits raw IPs from audit summaries.
 
 ### 2. GoatXr File Center (`Settings > GoatXr File Center`)
 - **Zero-Permission SAF Document Picker**: Uses Android Storage Access Framework (`OpenDocument` / `CreateDocument`) without requesting `MANAGE_EXTERNAL_STORAGE` or broad media permissions.
@@ -52,9 +65,14 @@
 # Build Android debug APK
 ./gradlew :app:assembleDebug --no-daemon
 
-# GitHub Actions Automated APK Build
-# Workflow: .github/workflows/build-apk.yml (triggers on workflow_dispatch and push to main)
-# Optional GitHub Secrets: DEBUG_KEYSTORE_BASE64, GOOGLE_SERVICES_JSON_BASE64, GOATXR_BACKEND_URL
+# Verify APK checksum
+sha256sum app/build/outputs/apk/debug/app-debug.apk
+
+# GitHub Actions Automated APK/AAB Build
+# Workflow: .github/workflows/build-apk.yml (triggers on workflow_dispatch, pull_request, and push to main)
+# Optional GitHub Secrets: DEBUG_KEYSTORE_BASE64, GOOGLE_SERVICES_JSON_BASE64, GOATXR_BACKEND_URL,
+# RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD
+# Outputs: app-debug.apk, SHA256SUMS.txt, and conditionally signed app-release.apk / app-release.aab
 
 # Run backend unit & HTTP tests (Node 20+)
 cd backend && node --test test/marketplace.test.js

@@ -20,22 +20,61 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+enum class RegionScope(val labelTr: String) {
+    USER_NETWORK("Kullanıcı Ağı (İstemci)"),
+    EXIT_EGRESS("Çıkış (Egress) IP"),
+    VPN_SERVER("Seçili Sunucu Konumu")
+}
+
 data class GeoPolicyConfig(
     val blockedAccessCountries: List<String> = DEFAULT_BLOCKED_ACCESS,
     val blockedExitCountries: List<String> = DEFAULT_BLOCKED_EXIT,
     val platformFeeBps: Int = 1000,
     val stripeConfigured: Boolean = false,
     val paypalConfigured: Boolean = false,
-    val policySource: String = "Central Default Policy"
+    val policySource: String = "Central Default Policy",
+    val policyEnabled: Boolean = false,
+    val emergencyDisable: Boolean = false,
+    val legalReviewApproved: Boolean = false,
+    val policyVersion: String = "v24.0-draft",
+    val effectiveDate: String = "",
+    val supportContact: String = "",
+    val euGeoBlockingNotice: String = EU_GEOBLOCKING_NOTICE_TR
 ) {
+    /**
+     * Policy enforcement is active ONLY when explicitly enabled by the operator and not halted
+     * by the emergency kill-switch. Prevents accidental blanket/hardcoded blocks (e.g. DE).
+     */
+    fun isEnforcementActive(): Boolean = policyEnabled && !emergencyDisable
+
+    /**
+     * Privacy-safe audit summary: intentionally omits any raw user or exit IP addresses.
+     */
     fun toAuditSummary(): String {
-        return "source=$policySource, blockedAccess=${blockedAccessCountries.joinToString(",")}, " +
+        return "version=$policyVersion, active=${isEnforcementActive()}, legalApproved=$legalReviewApproved, " +
+            "emergencyDisable=$emergencyDisable, source=$policySource, " +
+            "blockedAccess=${blockedAccessCountries.joinToString(",")}, " +
             "blockedExit=${blockedExitCountries.joinToString(",")}"
     }
 
     companion object {
         val DEFAULT_BLOCKED_ACCESS = listOf("DE", "FR", "BE", "PL", "RU")
         val DEFAULT_BLOCKED_EXIT = listOf("DE")
+
+        const val EU_GEOBLOCKING_NOTICE_TR =
+            "AB Coğrafi Engelleme Tüzüğü ((EU) 2018/302) kapsamında yasal/operatör onayı olmadan " +
+                "otomatik veya genel ülke engeli uygulanmaz. Bu uygulama cihaz dili, klavye, SIM veya " +
+                "saat dilimi üzerinden gizli profil çıkarma yapmaz ve ham IP adreslerini saklamaz."
+
+        val DEFAULT_SAFE_POLICY = GeoPolicyConfig(
+            blockedAccessCountries = emptyList(),
+            blockedExitCountries = emptyList(),
+            policySource = "Safe Non-Blocking Default",
+            policyEnabled = false,
+            emergencyDisable = false,
+            legalReviewApproved = false,
+            policyVersion = "v24.0-safe-default"
+        )
     }
 }
 
@@ -96,7 +135,17 @@ class GeoAccessService(private val context: Context) {
                         platformFeeBps = json.optInt("platformFeeBps", 1000),
                         stripeConfigured = json.optBoolean("stripeConfigured", false),
                         paypalConfigured = json.optBoolean("paypalConfigured", false),
-                        policySource = "GoatXr Backend API"
+                        policySource = "GoatXr Backend API",
+                        policyEnabled = json.optBoolean("policyEnabled", false),
+                        emergencyDisable = json.optBoolean("emergencyDisable", false),
+                        legalReviewApproved = json.optBoolean("legalReviewApproved", false),
+                        policyVersion = json.optString("policyVersion", "v24.0-backend"),
+                        effectiveDate = json.optString("effectiveDate", ""),
+                        supportContact = json.optString("supportContact", ""),
+                        euGeoBlockingNotice = json.optString(
+                            "euGeoBlockingNotice",
+                            GeoPolicyConfig.EU_GEOBLOCKING_NOTICE_TR
+                        )
                     )
                 }
             }.getOrNull()
@@ -128,7 +177,15 @@ class GeoAccessService(private val context: Context) {
                 platformFeeBps = (doc.getLong("platformFeeBps") ?: 1000L).toInt(),
                 stripeConfigured = doc.getBoolean("stripeConfigured") ?: false,
                 paypalConfigured = doc.getBoolean("paypalConfigured") ?: false,
-                policySource = "Firestore Backend Policy"
+                policySource = "Firestore Backend Policy",
+                policyEnabled = doc.getBoolean("policyEnabled") ?: false,
+                emergencyDisable = doc.getBoolean("emergencyDisable") ?: false,
+                legalReviewApproved = doc.getBoolean("legalReviewApproved") ?: false,
+                policyVersion = doc.getString("policyVersion") ?: "v24.0-firestore",
+                effectiveDate = doc.getString("effectiveDate").orEmpty(),
+                supportContact = doc.getString("supportContact").orEmpty(),
+                euGeoBlockingNotice = doc.getString("euGeoBlockingNotice")
+                    ?: GeoPolicyConfig.EU_GEOBLOCKING_NOTICE_TR
             )
         }
 
@@ -137,10 +194,19 @@ class GeoAccessService(private val context: Context) {
 
     suspend fun verifyAccessPolicy(): GeoPolicyDecision = withContext(Dispatchers.IO) {
         val policy = fetchPolicyFromBackend()
-        val secondaryLocale = Locale.getDefault()
-        val secondaryCountry = secondaryLocale.country.uppercase()
+        if (!policy.isEnforcementActive()) {
+            return@withContext GeoPolicyDecision.Allowed(
+                detectedCountryCode = "UN",
+                detectedCountryName = "Policy Disabled",
+                publicIp = "",
+                localeCountrySignal = "",
+                localeMismatchWarning = false,
+                policy = policy
+            )
+        }
 
-        // Prefer dedicated non-VPN physical network so an active tunnel cannot mask user IP region
+        // Prefer dedicated non-VPN physical network so an active tunnel cannot mask user IP region.
+        // Zero covert locale/SIM/timezone/keyboard fingerprinting is performed or transmitted.
         val physicalNetwork = findPhysicalNonVpnNetwork(context)
         val clientBuilder = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
@@ -156,8 +222,7 @@ class GeoAccessService(private val context: Context) {
         if (backendUrl.isNotBlank()) {
             val serverDecision = runCatching {
                 val payload = JSONObject().apply {
-                    put("deviceLocaleCountry", secondaryCountry)
-                    put("deviceLanguage", secondaryLocale.language)
+                    put("policyVersion", policy.policyVersion)
                 }.toString()
                 val req = Request.Builder()
                     .url("$backendUrl/v1/geo/verify")
@@ -168,9 +233,9 @@ class GeoAccessService(private val context: Context) {
                     val json = JSONObject(resp.body?.string().orEmpty())
                     val code = json.optString("countryCode").uppercase()
                     val name = json.optString("countryName", code)
-                    val ip = json.optString("ip", "")
                     val blocked = json.optBoolean("blocked", code in policy.blockedAccessCountries)
-                    evaluateDecision(code, name, ip, secondaryCountry, blocked, policy)
+                    // Do not persist raw IP from backend response inside policy state
+                    evaluateDecision(code, name, "", "", blocked, policy)
                 }
             }.getOrNull()
             if (serverDecision != null) return@withContext serverDecision
@@ -190,8 +255,8 @@ class GeoAccessService(private val context: Context) {
         evaluateDecision(
             code = ipInfo.countryCode,
             name = ipInfo.countryName,
-            ip = ipInfo.ip,
-            secondaryCountry = secondaryCountry,
+            ip = "",
+            secondaryCountry = "",
             blocked = isBlocked,
             policy = policy
         )
@@ -329,6 +394,22 @@ class GeoAccessService(private val context: Context) {
             secondaryLocaleCountry: String,
             policy: GeoPolicyConfig = GeoPolicyConfig()
         ): GeoPolicyDecision {
+            if (!policy.isEnforcementActive()) {
+                val safeIso = if (isValidIso2Country(networkCountryCode)) {
+                    networkCountryCode!!.trim().uppercase()
+                } else {
+                    "UN"
+                }
+                val safeName = networkCountryName?.trim()?.ifBlank { safeIso } ?: "Unknown"
+                return GeoPolicyDecision.Allowed(
+                    detectedCountryCode = safeIso,
+                    detectedCountryName = safeName,
+                    publicIp = "",
+                    localeCountrySignal = "",
+                    localeMismatchWarning = false,
+                    policy = policy
+                )
+            }
             if (!isValidIso2Country(networkCountryCode)) {
                 return GeoPolicyDecision.VerificationError(
                     reason = "Verified network country unavailable (device locale/timezone alone cannot confirm restriction).",
@@ -341,7 +422,7 @@ class GeoAccessService(private val context: Context) {
                 GeoPolicyDecision.Blocked(
                     detectedCountryCode = iso,
                     detectedCountryName = name,
-                    publicIp = publicIp,
+                    publicIp = "",
                     policy = policy
                 )
             } else {
@@ -352,7 +433,7 @@ class GeoAccessService(private val context: Context) {
                 GeoPolicyDecision.Allowed(
                     detectedCountryCode = iso,
                     detectedCountryName = name,
-                    publicIp = publicIp,
+                    publicIp = "",
                     localeCountrySignal = sec,
                     localeMismatchWarning = mismatch,
                     policy = policy

@@ -184,6 +184,20 @@ object LanPortServerManager {
         _hostState.update { it.copy(visibility = visibility) }
     }
 
+    fun applyBdsProperties(props: BdsServerProperties) {
+        _hostState.update { current ->
+            val nextTcp = props.serverPort ?: current.tcpSignalingPort
+            val nextUdpStart = props.udpRangeStart ?: props.serverPort ?: current.udpGameplayPort
+            val nextUdpEnd = props.udpRangeEnd ?: nextUdpStart
+            current.copy(
+                tcpSignalingPort = nextTcp,
+                udpGameplayPort = nextUdpStart,
+                udpRangeEnd = nextUdpEnd,
+                statusNoteTr = "BDS server.properties uygulandı (TCP=$nextTcp, UDP=$nextUdpStart-$nextUdpEnd)."
+            )
+        }
+    }
+
     fun detectLocalLanIp(): String {
         return runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching ""

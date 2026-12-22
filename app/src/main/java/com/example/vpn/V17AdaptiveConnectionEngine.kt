@@ -344,6 +344,8 @@ object V17AdaptiveConnectionEngine {
             val h0 = System.nanoTime()
             val (protoOk, authOk, errCode, detail) = probeDeclaredProtocolHandshake(
                 socket = socket,
+                host = host,
+                port = port,
                 protocol = protocol,
                 username = username,
                 password = password
@@ -407,6 +409,8 @@ object V17AdaptiveConnectionEngine {
 
     private fun probeDeclaredProtocolHandshake(
         socket: Socket,
+        host: String,
+        port: Int,
         protocol: ProtocolType,
         username: String,
         password: String
@@ -415,7 +419,7 @@ object V17AdaptiveConnectionEngine {
         val inp: InputStream = socket.getInputStream()
         return when (protocol) {
             ProtocolType.SOCKS5 -> {
-                val hasCreds = username.isNotBlank() && password.isNotBlank()
+                val hasCreds = username.isNotBlank() || password.isNotBlank()
                 val greeting = if (hasCreds) byteArrayOf(0x05, 0x02, 0x00, 0x02) else byteArrayOf(0x05, 0x01, 0x00)
                 out.write(greeting)
                 out.flush()
@@ -467,26 +471,64 @@ object V17AdaptiveConnectionEngine {
                 }
             }
             ProtocolType.HTTP, ProtocolType.HTTPS -> {
+                val activeSocket: Socket = if (protocol == ProtocolType.HTTPS) {
+                    val sslResult = runCatching {
+                        val factory = javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory
+                        val ssl = factory.createSocket(socket, host, port, false) as javax.net.ssl.SSLSocket
+                        ssl.soTimeout = socket.soTimeout
+                        ssl.startHandshake()
+                        val verified = javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier()
+                            .verify(host, ssl.session)
+                        if (!verified) {
+                            throw javax.net.ssl.SSLPeerUnverifiedException("TLS sertifika alan adı eşleşmiyor ($host)")
+                        }
+                        ssl
+                    }
+                    sslResult.getOrElse { ex ->
+                        return HandshakeCheck(
+                            protocolRecognized = false,
+                            authAccepted = false,
+                            errorCode = V17DiagnosticErrorCode.PROTOCOL_MISMATCH,
+                            detailTr = "HTTPS proxy TLS doğrulaması başarısız: ${DiagnosticRedactor.redact(ex.message ?: "sertifika hatası")}"
+                        )
+                    }
+                } else {
+                    socket
+                }
+
+                val activeOut = activeSocket.getOutputStream()
+                val activeIn = activeSocket.getInputStream()
                 val authHeader = if (username.isNotBlank() || password.isNotBlank()) {
-                    val encoded = java.util.Base64.getEncoder().encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
+                    val encoded = java.util.Base64.getEncoder()
+                        .encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
                     "Proxy-Authorization: Basic $encoded\r\n"
                 } else ""
-                val req = "OPTIONS / HTTP/1.1\r\nHost: example.com\r\n${authHeader}Connection: close\r\n\r\n"
-                out.write(req.toByteArray(Charsets.US_ASCII))
-                out.flush()
-                val buf = ByteArray(256)
-                val n = inp.read(buf)
+                val req = "CONNECT api.ipify.org:443 HTTP/1.1\r\n" +
+                    "Host: api.ipify.org:443\r\n" +
+                    authHeader +
+                    "Proxy-Connection: close\r\n\r\n"
+                activeOut.write(req.toByteArray(Charsets.US_ASCII))
+                activeOut.flush()
+                val buf = ByteArray(512)
+                val n = activeIn.read(buf)
                 if (n <= 0) {
-                    HandshakeCheck(false, false, V17DiagnosticErrorCode.REMOTE_CONNECTION_CLOSED, "HTTP proxy yanıt vermedi.")
+                    HandshakeCheck(false, false, V17DiagnosticErrorCode.REMOTE_CONNECTION_CLOSED, "HTTP CONNECT yanıtı alınamadı.")
                 } else {
-                    val statusLine = String(buf, 0, n, Charsets.US_ASCII).lineSequence().firstOrNull().orEmpty()
+                    val statusLine = String(buf, 0, n, Charsets.US_ASCII).lineSequence().firstOrNull().orEmpty().trim()
+                    val code = parseHttpStatusCode(statusLine)
                     when {
-                        !statusLine.startsWith("HTTP/") ->
-                            HandshakeCheck(false, false, V17DiagnosticErrorCode.PROTOCOL_MISMATCH, "HTTP proxy durum satırı alınamadı.")
-                        statusLine.contains(" 407") ->
+                        code == null ->
+                            HandshakeCheck(false, false, V17DiagnosticErrorCode.PROTOCOL_MISMATCH, "Geçersiz HTTP yanıt satırı: $statusLine")
+                        code == 200 ->
+                            HandshakeCheck(true, true, null, "${protocol.name} CONNECT 200 OK — tünel uç noktası doğrulandı (TCP/HTTP).")
+                        code == 407 ->
                             HandshakeCheck(true, false, V17DiagnosticErrorCode.SOCKS_AUTHENTICATION_FAILED, "Proxy kimlik doğrulaması gerekli (HTTP 407).")
+                        code == 403 ->
+                            HandshakeCheck(true, false, V17DiagnosticErrorCode.PROTOCOL_MISMATCH, "HTTP 403 Yasak: Proxy CONNECT isteğini politika nedeniyle reddetti.")
+                        code == 405 ->
+                            HandshakeCheck(true, false, V17DiagnosticErrorCode.PROTOCOL_MISMATCH, "HTTP 405 İzin Verilmeyen Yöntem: Sunucu yanıt veriyor ancak CONNECT tünel proxy değil ($statusLine). Uç nokta çevrimdışı değildir.")
                         else ->
-                            HandshakeCheck(true, true, null, "HTTP yanıtı algılandı ($statusLine).")
+                            HandshakeCheck(true, false, V17DiagnosticErrorCode.PROTOCOL_MISMATCH, "HTTP CONNECT beklenmeyen yanıt kodu: $code ($statusLine).")
                     }
                 }
             }
@@ -497,6 +539,11 @@ object V17AdaptiveConnectionEngine {
                 detailTr = "${protocol.displayName} için uyumlu çekirdek ve sunucu yapılandırması gerekir."
             )
         }
+    }
+
+    fun parseHttpStatusCode(statusLine: String): Int? {
+        val m = Regex("^HTTP/1\\.[01]\\s+(\\d{3})(\\s|$)").find(statusLine.trim()) ?: return null
+        return m.groupValues[1].toIntOrNull()
     }
 
     fun formatRedactedTerminal(entries: List<PipelineLogEntry>): String {

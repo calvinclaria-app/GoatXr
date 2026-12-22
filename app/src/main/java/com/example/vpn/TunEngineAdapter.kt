@@ -62,7 +62,8 @@ data class TunnelEngineCapabilityReport(
  * and device ABIs without fabricating tunnel forwarding when native binaries are absent.
  */
 object TunEngineAdapter {
-    private val KNOWN_SUPPORTED_ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+    val VALID_NDK_ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+    private val KNOWN_SUPPORTED_ABIS = VALID_NDK_ABIS
 
     val isSingBoxNativeLoaded: Boolean by lazy {
         runCatching {
@@ -102,8 +103,11 @@ object TunEngineAdapter {
     val isAnySocksTunCoreLoaded: Boolean
         get() = isSingBoxNativeLoaded || isNativeTun2SocksLoaded
 
+    fun filterValidNdkAbis(rawAbis: List<String>): List<String> =
+        rawAbis.map { it.trim() }.filter { it in VALID_NDK_ABIS }.distinct()
+
     fun detectDeviceAbis(): List<String> = runCatching {
-        Build.SUPPORTED_ABIS?.toList().orEmpty()
+        filterValidNdkAbis(Build.SUPPORTED_ABIS?.toList().orEmpty())
     }.getOrDefault(emptyList())
 
     fun inspectCoreStatus(
