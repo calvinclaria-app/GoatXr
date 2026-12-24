@@ -6,7 +6,6 @@
 
 <p align="center">
   <strong>Your Network. Your Rules.</strong><br>
-  Keçi Amca nöbette. Bağlantı hazırsa keyifler yerinde. 🍷
 </p>
 
 <p align="center">
