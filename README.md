@@ -1,4 +1,4 @@
-<h2 align="center">🐐 GOATXR MELISSA</h2>
+<h2 align="center">GOATXR MELISSA</h2>
 
 <p align="center">
   <img src="https://github.com/calvinclaria-app/GoatXr/blob/main/lnes/cr.png">
