@@ -209,7 +209,11 @@ fun LiveConnectionReportCard(
             ReportMetricChip(label = "Min", value = report.minMs?.let { "${it} ms" } ?: "—", color = EmeraldSafe)
             ReportMetricChip(label = "Maks", value = report.maxMs?.let { "${it} ms" } ?: "—", color = AmberWarn)
             ReportMetricChip(label = "Jitter", value = report.jitterMs?.let { "${it} ms" } ?: "—", color = VioletAura)
-            ReportMetricChip(label = "Kayıp", value = if (report.connected) "%${report.packetLossPercent}" else "—", color = if (report.packetLossPercent > 0) CrimsonAlert else TurquoiseVivid)
+            ReportMetricChip(
+                label = "Kayıp",
+                value = if (report.connected && report.samples.isNotEmpty()) "%${report.packetLossPercent}" else "Ölçülmedi",
+                color = if (report.connected && report.samples.isNotEmpty() && report.packetLossPercent > 0) CrimsonAlert else TurquoiseVivid
+            )
             ReportMetricChip(label = "Saat", value = lastTimestamp, color = tokens.cardSecondaryContentColor)
         }
 

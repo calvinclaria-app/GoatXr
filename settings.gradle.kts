@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "GoatXr"
+rootProject.name = "GoatXR Vanilla"
 
 include(":app")

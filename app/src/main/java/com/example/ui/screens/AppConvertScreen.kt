@@ -76,11 +76,16 @@ fun AppConvertScreen(
     onSetRoutingMode: (AppRoutingMode) -> Unit,
     onSetExperimentalModeEnabled: (Boolean) -> Unit,
     onAcceptDisclosureAndEnable: () -> Unit,
-    onUseStandardProxyInstead: () -> Unit
+    onUseStandardProxyInstead: () -> Unit,
+    onAddManualPackage: (String) -> Unit = {},
+    onSetFloatingBubbleEnabled: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val strings = LocalGoatStrings.current
+    val isTr = prefs.language == AppLanguage.TR
     var query by remember { mutableStateOf("") }
+    var manualPackage by remember { mutableStateOf("") }
+    var manualError by remember { mutableStateOf<String?>(null) }
     var selectedCategory by remember { mutableStateOf<AppCategoryGroup?>(null) }
     var showDisclosureDialog by remember { mutableStateOf(false) }
 
@@ -117,15 +122,30 @@ fun AppConvertScreen(
                 highlightBorder = if (isEffectivelyEnabled) CyanElectric else AmberWarn.copy(alpha = 0.45f)
             ) {
                 SectionHeader(
-                    title = strings.v81.expLabTitle,
-                    subtitle = strings.v81.expLabSubtitle,
+                    title = "App-only Tunnel",
+                    subtitle = if (isTr) {
+                        "Yalnızca seçili uygulamaları GoatXR Melissa tünelinden yönlendirin"
+                    } else {
+                        "Route only selected apps through the GoatXR Melissa tunnel"
+                    },
                     trailing = {
                         Icon(
                             imageVector = Icons.Rounded.Science,
-                            contentDescription = null,
+                            contentDescription = "App-only Tunnel",
                             tint = if (isEffectivelyEnabled) CyanElectric else AmberWarn
                         )
                     }
+                )
+                Spacer(Modifier.height(6.dp))
+                StatusBadge(
+                    text = if (isEffectivelyEnabled && prefs.experimentalAppRoutingMode == AppRoutingMode.INCLUDE_SELECTED) {
+                        if (isTr) "Diğer uygulamalar normal ağı kullanır" else "Other apps use normal network"
+                    } else if (isEffectivelyEnabled) {
+                        if (isTr) "Seçilenler dışındaki uygulamalar tünelde" else "Apps except selected use tunnel"
+                    } else {
+                        if (isTr) "Cihaz Geneli / Standart Mod" else "Device-Wide / Standard Mode"
+                    },
+                    color = if (isEffectivelyEnabled) CyanElectric else AmberWarn
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(
@@ -204,6 +224,91 @@ fun AppConvertScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = AmberWarn
                 )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isTr) "İsteğe Bağlı Durum Balonu (Varsayılan Kapalı)" else "Optional Status Bubble (OFF by default)",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = if (isTr) {
+                                "Tünel çalışması için ekran üstü izin gerekmez. Uygulama enjeksiyonu yapılmaz."
+                            } else {
+                                "Overlay permission is NOT required for tunneling. Zero app injection."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.floatingBubbleEnabled,
+                        onCheckedChange = onSetFloatingBubbleEnabled,
+                        modifier = Modifier.testTag("app_only_bubble_switch")
+                    )
+                }
+            }
+        }
+
+        // Manual package entry (zero QUERY_ALL_PACKAGES requirement)
+        item {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+                Text(
+                    text = if (isTr) "Paket Adı ile Ekle (İsteğe Bağlı)" else "Add by Package Name (Optional)",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isTr) {
+                        "Geniş QUERY_ALL_PACKAGES izni kullanılmaz; paket PackageManager ile doğrulanır."
+                    } else {
+                        "Does not use QUERY_ALL_PACKAGES; package is validated via PackageManager."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = manualPackage,
+                        onValueChange = {
+                            manualPackage = it
+                            manualError = null
+                        },
+                        modifier = Modifier.weight(1f).testTag("app_only_manual_pkg_input"),
+                        label = { Text("com.example.app") },
+                        singleLine = true,
+                        isError = manualError != null
+                    )
+                    Button(
+                        onClick = {
+                            val clean = manualPackage.trim()
+                            val validFormat = clean.matches(Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$"))
+                            if (!validFormat) {
+                                manualError = if (isTr) "Geçersiz paket adı." else "Invalid package name."
+                            } else {
+                                onAddManualPackage(clean)
+                                manualPackage = ""
+                                manualError = null
+                            }
+                        },
+                        modifier = Modifier.testTag("app_only_manual_pkg_add_btn")
+                    ) {
+                        Text(if (isTr) "Ekle" else "Add")
+                    }
+                }
+                manualError?.let {
+                    Spacer(Modifier.height(4.dp))
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = AmberWarn)
+                }
             }
         }
 

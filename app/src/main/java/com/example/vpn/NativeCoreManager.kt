@@ -8,8 +8,12 @@ enum class NativeCoreStatus(val labelTr: String) {
     CORE_LOADING("CORE_LOADING"),
     CORE_MISSING("CORE_MISSING"),
     CORE_UNSUPPORTED_ABI("CORE_UNSUPPORTED_ABI"),
+    CORE_INTEGRITY_FAILED("CORE_INTEGRITY_FAILED"),
+    CORE_LICENSE_BLOCKED("CORE_LICENSE_BLOCKED"),
+    CORE_CONFIG_UNSUPPORTED("CORE_CONFIG_UNSUPPORTED"),
     CORE_INITIALIZATION_FAILED("CORE_INITIALIZATION_FAILED"),
-    CORE_INTEGRITY_FAILED("CORE_INTEGRITY_FAILED")
+    CORE_TEST_FAILED("CORE_TEST_FAILED"),
+    CORE_RUNTIME_FAILED("CORE_RUNTIME_FAILED")
 }
 
 data class NativeCoreDescriptor(
@@ -26,7 +30,9 @@ data class NativeCoreDescriptor(
     val status: NativeCoreStatus,
     val licenseName: String,
     val sourceOrigin: String,
-    val detailTr: String
+    val detailTr: String,
+    val integrityResult: String = "UNVERIFIED",
+    val lastFailureCategory: String = ""
 )
 
 data class AutoEngineSelection(
@@ -244,4 +250,18 @@ object NativeCoreManager {
                 ?: "${protocol.displayName} için uyumlu yerel ağ çekirdeği bu derlemede bulunmuyor."
         )
     }
+
+    /**
+     * V32.1 factory returning the single-TUN-owner EngineSessionController backed by real modular adapters.
+     */
+    fun defaultEngineController(
+        rootLicenseGplCompatible: Boolean = false
+    ): com.example.vpn.engines.EngineSessionController =
+        com.example.vpn.engines.EngineSessionController(
+            adapters = listOf(
+                com.example.vpn.engines.LibboxEngineAdapter(rootLicenseGplCompatible = rootLicenseGplCompatible),
+                com.example.vpn.engines.Tun2SocksEngineAdapter(),
+                com.example.vpn.engines.OpenVpn3EngineAdapter()
+            )
+        )
 }

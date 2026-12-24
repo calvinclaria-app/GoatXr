@@ -1,0 +1,181 @@
+name: Build Native VPN Cores (CI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_libbox_gpl:
+        description: "Download & verify sing-box/libbox 1.14.10 AAR (GPL-3.0 — requires license compliance)"
+        required: false
+        default: "true"
+        type: string
+      build_tun2socks:
+        description: "Build tun2socks-mobile.aar via Go/gomobile"
+        required: false
+        default: "true"
+        type: string
+  push:
+    paths:
+      - "native/**"
+      - ".github/workflows/native-cores.yml"
+
+permissions:
+  contents: read
+
+env:
+  JAVA_VERSION: "21"
+  ANDROID_PLATFORM: "platforms;android-36.1"
+  ANDROID_BUILD_TOOLS: "build-tools;36.0.0"
+  ANDROID_NDK_VERSION: "27.2.12479018"
+  ANDROID_CMAKE_VERSION: "3.22.1"
+  GO_VERSION: "1.22.12"
+  LIBBOX_VERSION: "1.14.10"
+  LIBBOX_RELEASE_URL: "https://github.com/singbox-libbox/libbox-android/releases/download/1.14.10/libbox.aar"
+  LIBBOX_EXPECTED_SHA256: "f5cc11c29327651560d78cb1d70d46625d9da042c72099148e97b1215eca0fa7"
+
+jobs:
+  build-native-cores:
+    name: Build & Verify Native VPN Cores
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install native build system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            ninja-build \
+            pkg-config \
+            swig \
+            libssl-dev \
+            curl \
+            unzip \
+            zip
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Go matching native/tun2socks-mobile/go.mod
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: native/tun2socks-mobile/go.mod
+
+      - name: Cache Android NDK & CMake
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/${{ env.ANDROID_NDK_VERSION }}
+            /usr/local/lib/android/sdk/cmake/${{ env.ANDROID_CMAKE_VERSION }}
+          key: android-ndk-${{ env.ANDROID_NDK_VERSION }}-cmake-${{ env.ANDROID_CMAKE_VERSION }}-linux
+
+      - name: Set up Android SDK, NDK & CMake
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER_BIN="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -Vr | head -n 1 || true)"
+          if [ -z "$SDKMANAGER_BIN" ] || [ ! -x "$SDKMANAGER_BIN" ]; then
+            echo "ERROR: sdkmanager not found under $SDK_ROOT/cmdline-tools" >&2
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" --licenses
+          set -o pipefail
+
+          "$SDKMANAGER_BIN" --sdk_root="$SDK_ROOT" --install \
+            "platform-tools" \
+            "${ANDROID_PLATFORM}" \
+            "${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${ANDROID_CMAKE_VERSION}"
+
+          NDK_HOME="$SDK_ROOT/ndk/${ANDROID_NDK_VERSION}"
+          {
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+            echo "ANDROID_NDK_HOME=$NDK_HOME"
+            echo "ANDROID_NDK_ROOT=$NDK_HOME"
+          } >> "$GITHUB_ENV"
+
+          echo "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Install gomobile & gobind
+        if: "${{ inputs.build_tun2socks != 'false' }}"
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          gomobile init
+
+      - name: Verify installed toolchain & ABIs
+        run: |
+          mkdir -p dist-native
+          {
+            echo "=== Toolchain Verification ==="
+            java -version 2>&1
+            go version
+            command -v gomobile && gomobile version || echo "gomobile skipped"
+            cmake --version | head -n 1
+            ninja --version
+            pkg-config --version
+            swig -version | head -n 2
+            echo "NDK: $ANDROID_NDK_HOME"
+            ls -la "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin" | grep -E "clang$" | head -n 5
+          } | tee dist-native/toolchain-report.txt
+
+      - name: Download & SHA-256 verify sing-box/libbox 1.14.10 (GPL-3.0)
+        if: "${{ inputs.include_libbox_gpl != 'false' }}"
+        run: |
+          mkdir -p dist-native
+          curl -fSL "$LIBBOX_RELEASE_URL" -o dist-native/libbox-1.14.10.aar
+          ACTUAL_SHA="$(sha256sum dist-native/libbox-1.14.10.aar | awk '{print $1}')"
+          echo "Expected SHA-256: $LIBBOX_EXPECTED_SHA256"
+          echo "Actual   SHA-256: $ACTUAL_SHA"
+          if [ "$ACTUAL_SHA" != "$LIBBOX_EXPECTED_SHA256" ]; then
+            echo "ERROR: libbox.aar SHA-256 mismatch! Aborting." >&2
+            exit 1
+          fi
+          echo "libbox.aar ABIs:"
+          unzip -l dist-native/libbox-1.14.10.aar | grep '\.so$' | tee dist-native/libbox-abis.txt
+
+      - name: Build tun2socks-mobile.aar via gomobile bind (MIT)
+        if: "${{ inputs.build_tun2socks != 'false' }}"
+        working-directory: native/tun2socks-mobile
+        run: |
+          go mod tidy
+          gomobile bind \
+            -target=android/arm64,android/arm,android/amd64,android/386 \
+            -androidapi=24 \
+            -o ../../dist-native/tun2socks-mobile.aar \
+            .
+          unzip -l ../../dist-native/tun2socks-mobile.aar | grep '\.so$' | tee ../../dist-native/tun2socks-abis.txt
+
+      - name: OpenVPN 3 Core Honest Build Gate
+        run: |
+          cat <<'EOF' | tee dist-native/openvpn3-status.txt
+          OpenVPN 3 Core status: BLOCKED / CORE_MISSING
+          Reason: Complete pinned upstream OpenVPN 3 + OpenSSL/ASIO/LZ4 + JNI/SWIG Android wrapper
+          is not yet vendored in this repository. No placeholder binary is produced.
+          See NATIVE_CORE_BUILD.md for exact requirements.
+          EOF
+
+      - name: Generate SHA256SUMS for native artifacts
+        run: |
+          cd dist-native
+          sha256sum *.aar 2>/dev/null > SHA256SUMS.txt || echo "No AAR built" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload native core artifacts & reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: goatxr-native-cores-v98
+          path: dist-native/
+          if-no-files-found: warn
+          retention-days: 30

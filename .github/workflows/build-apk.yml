@@ -133,21 +133,27 @@ jobs:
           set -o pipefail
           ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee build-logs/test-debug.log
 
-      - name: Build Debug APK
+      - name: Build Debug APK & Debug AAB
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee build-logs/assemble-debug.log
+          ./gradlew :app:assembleDebug :app:bundleDebug --no-daemon --stacktrace 2>&1 | tee build-logs/assemble-debug.log
 
-      - name: Verify generated Debug APK & SHA256SUMS
+      - name: Verify generated Debug APK/AAB, packaged .so ABIs & SHA256SUMS
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          AAB_PATH="app/build/outputs/bundle/debug/app-debug.aab"
           if [ ! -s "$APK_PATH" ]; then
             echo "ERROR: Expected Debug APK not found or empty at $APK_PATH" >&2
             exit 1
           fi
           mkdir -p dist-artifacts
           cp "$APK_PATH" dist-artifacts/app-debug.apk
-          (cd dist-artifacts && sha256sum app-debug.apk > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          if [ -s "$AAB_PATH" ]; then
+            cp "$AAB_PATH" dist-artifacts/app-debug.aab
+          fi
+          echo "=== Packaged native .so libraries in Debug APK ===" | tee build-logs/native-so-list.txt
+          unzip -l "$APK_PATH" | grep '\.so$' | tee -a build-logs/native-so-list.txt || echo "(none)" | tee -a build-logs/native-so-list.txt
+          (cd dist-artifacts && sha256sum *.* > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
           ls -lh dist-artifacts/
 
       - name: Conditionally build signed Release APK & Play AAB
@@ -172,14 +178,15 @@ jobs:
           cp app/build/outputs/bundle/release/app-release.aab dist-artifacts/ 2>/dev/null || true
           (cd dist-artifacts && sha256sum *.* > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
 
-      - name: Upload Debug APK artifact
+      - name: Upload Debug APK & AAB artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: goatxr-debug-apk
+          name: goatxr-debug-apk-aab
           path: |
             dist-artifacts/app-debug.apk
+            dist-artifacts/app-debug.aab
             dist-artifacts/SHA256SUMS.txt
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
       - name: Upload signed Release artifacts (if built)

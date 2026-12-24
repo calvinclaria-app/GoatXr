@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.AlertDialog
@@ -86,6 +87,7 @@ import com.example.ui.screens.ServerHubScreen
 import com.example.ui.screens.SettingsRootScreen
 import com.example.ui.screens.SettingsSubRoute
 import com.example.ui.screens.WebHostingStudioScreen
+import com.example.ui.screens.WebProxyBrowserScreen
 import com.example.ui.viewmodel.ConnectionLabViewModel
 import com.example.ui.viewmodel.DatabaseCenterViewModel
 import com.example.ui.viewmodel.GoatXrViewModel
@@ -96,7 +98,7 @@ import kotlinx.coroutines.launch
 enum class MainDestination(val icon: ImageVector) {
     HOME(Icons.Rounded.Home),
     LOCATIONS(Icons.Rounded.Public),
-    MARKETPLACE(Icons.Rounded.Storefront),
+    WEB_PROXY(Icons.Rounded.Language),
     PROXY(Icons.Rounded.Hub),
     SERVER_HUB(Icons.Rounded.Dns),
     PROTOCOLS(Icons.Rounded.Security),
@@ -123,6 +125,10 @@ fun GoatXrApp(
     val proxMintQuery by viewModel.proxMintQuery.collectAsStateWithLifecycle()
     val proxMintResult by viewModel.proxMintResult.collectAsStateWithLifecycle()
     val isProxMintLoading by viewModel.isProxMintLoading.collectAsStateWithLifecycle()
+    val baselineIpState by viewModel.baselineIpState.collectAsStateWithLifecycle()
+    val baselineIpLoading by viewModel.baselineIpLoading.collectAsStateWithLifecycle()
+    val otoPlusScanState by viewModel.otoPlusScanState.collectAsStateWithLifecycle()
+    val autoPlusAttemptState by viewModel.autoPlusAttemptState.collectAsStateWithLifecycle()
     val geoDecision by viewModel.geoDecision.collectAsStateWithLifecycle()
     val proxies by viewModel.allProxies.collectAsStateWithLifecycle()
     val vpnProfiles by viewModel.vpnProfiles.collectAsStateWithLifecycle()
@@ -344,7 +350,7 @@ fun GoatXrApp(
     fun destinationLabel(dest: MainDestination): String = when (dest) {
         MainDestination.HOME -> strings.navHome
         MainDestination.LOCATIONS -> strings.navLocations
-        MainDestination.MARKETPLACE -> strings.navMarketplace
+        MainDestination.WEB_PROXY -> "Web Proxy"
         MainDestination.PROXY -> strings.navProxy
         MainDestination.SERVER_HUB -> strings.navServers
         MainDestination.PROTOCOLS -> strings.navProtocols
@@ -490,10 +496,27 @@ fun GoatXrApp(
                                     }
                                 },
                                 onOpenLocations = { currentTab = MainDestination.LOCATIONS },
-                                onOpenMarketplace = { currentTab = MainDestination.MARKETPLACE },
+                                onOpenMarketplace = {
+                                    settingsSubRoute = SettingsSubRoute.MARKETPLACE
+                                    currentTab = MainDestination.SETTINGS
+                                },
                                 onOpenProxyHub = { currentTab = MainDestination.PROXY },
                                 onOpenProtocols = { currentTab = MainDestination.PROTOCOLS },
                                 onOpenServers = { currentTab = MainDestination.SERVER_HUB },
+                                baselineIpState = baselineIpState,
+                                baselineIpLoading = baselineIpLoading,
+                                onRefreshBaselineIp = viewModel::refreshBaselineIp,
+                                onOpenOtoPlus = {
+                                    settingsSubRoute = SettingsSubRoute.OTO_PLUS
+                                    currentTab = MainDestination.SETTINGS
+                                },
+                                onOpenWebProxy = { currentTab = MainDestination.WEB_PROXY },
+                                onOpenAppOnlyTunnel = {
+                                    settingsSubRoute = SettingsSubRoute.EXPERIMENTAL_LAB
+                                    currentTab = MainDestination.SETTINGS
+                                },
+                                autoPlusAttemptState = autoPlusAttemptState,
+                                onCancelAutoPlus = viewModel::cancelAutoPlusFailover,
                                 onOpenConnectionLab = {
                                     settingsSubRoute = SettingsSubRoute.CONNECTION_LAB
                                     currentTab = MainDestination.SETTINGS
@@ -584,48 +607,16 @@ fun GoatXrApp(
                                 }
                             )
 
-                            MainDestination.MARKETPLACE -> MarketplaceScreen(
-                                language = prefs.language,
-                                currentUser = currentUser,
-                                isAdmin = isAdmin,
-                                publicListings = publicListings,
-                                featuredSellers = featuredSellers,
-                                sellerProfile = sellerProfile,
-                                sellerListings = sellerListings,
-                                buyerPurchases = buyerPurchases,
-                                sellerPurchases = sellerPurchases,
-                                sellerPayouts = sellerPayouts,
-                                buyerInquiries = buyerInquiries,
-                                sellerInquiries = sellerInquiries,
-                                favoriteIds = marketplaceFavorites,
-                                adminListings = adminListings,
-                                adminReports = adminReports,
-                                auditEvents = auditEvents,
-                                geoPolicy = currentPolicy,
-                                isPaymentBackendConfigured = viewModel.isPaymentBackendConfigured,
-                                isBusy = isBusy,
-                                onSignInGoogle = {
-                                    if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
-                                        viewModel.signInWithGoogle(context)
-                                    } else {
-                                        viewModel.showGuestUnavailableMessage()
-                                    }
+                            MainDestination.WEB_PROXY -> WebProxyBrowserScreen(
+                                telemetry = telemetry,
+                                reducedDataEnabled = prefs.webProxyReducedData,
+                                isTurkish = prefs.language == AppLanguage.TR,
+                                onToggleReducedData = viewModel::setWebProxyReducedData,
+                                onOpenMarketplace = {
+                                    settingsSubRoute = SettingsSubRoute.MARKETPLACE
+                                    currentTab = MainDestination.SETTINGS
                                 },
-                                onSaveListing = viewModel::saveMarketplaceListing,
-                                onSendInquiry = viewModel::sendMarketplaceInquiry,
-                                onReplyInquiry = viewModel::replyMarketplaceInquiry,
-                                onToggleListingActive = viewModel::toggleListingActive,
-                                onDeleteListing = viewModel::deleteMarketplaceListing,
-                                onToggleFavorite = viewModel::toggleMarketplaceFavorite,
-                                onPurchaseListing = viewModel::purchaseMarketplaceListing,
-                                onDeliverPurchase = viewModel::deliverPurchasedProfile,
-                                onRequestRefundOrDispute = viewModel::requestRefundOrDispute,
-                                onSubmitReview = viewModel::submitMarketplaceReview,
-                                onReportListing = viewModel::reportMarketplaceListing,
-                                onRequestStripeOnboarding = viewModel::requestStripeOnboarding,
-                                onAdminSaveGeoPolicy = viewModel::adminSaveGeoPolicy,
-                                onAdminModerateListing = viewModel::adminModerateListing,
-                                onAdminResolveReport = viewModel::adminResolveReport
+                                onShowMessage = viewModel::showMessage
                             )
 
                             MainDestination.PROXY -> ProxyHubScreen(
@@ -761,7 +752,8 @@ fun GoatXrApp(
                                     currentTab = MainDestination.PROXY
                                 },
                                 onOpenAdminPanel = {
-                                    currentTab = MainDestination.MARKETPLACE
+                                    settingsSubRoute = SettingsSubRoute.MARKETPLACE
+                                    currentTab = MainDestination.SETTINGS
                                 },
                                 isAdmin = isAdmin,
                                 currentUser = currentUser,
@@ -855,7 +847,82 @@ fun GoatXrApp(
                                 onUseStandardProxyMode = viewModel::useStandardProxyMode,
                                 onSetSmartFailoverMode = viewModel::setSmartFailoverMode,
                                 onSetSmartFailoverMaxAttempts = viewModel::setSmartFailoverMaxAttempts,
-                                onReplayIntro = { forceReplayIntro = true }
+                                onReplayIntro = { forceReplayIntro = true },
+                                otoPlusScanState = otoPlusScanState,
+                                onAcceptOtoPlusDisclosure = viewModel::acceptOtoPlusDisclosureAndEnable,
+                                onSetOtoPlusEnabled = viewModel::setOtoPlusEnabled,
+                                onSetOtoPlusAutoScanOnStart = viewModel::setOtoPlusAutoScanOnStart,
+                                onSetOtoPlusAutoReconnect = viewModel::setOtoPlusAutoReconnect,
+                                onSetOtoPlusScanWifi = viewModel::setOtoPlusScanWifi,
+                                onSetOtoPlusScanMobile = viewModel::setOtoPlusScanMobile,
+                                onSetOtoPlusScanRoaming = viewModel::setOtoPlusScanRoaming,
+                                onSetOtoPlusPrioritizePurchased = viewModel::setOtoPlusPrioritizePurchased,
+                                onSetOtoPlusAllowFreeSources = viewModel::setOtoPlusAllowFreeSources,
+                                onSetOtoPlusMaxCandidates = viewModel::setOtoPlusMaxCandidates,
+                                onSetOtoPlusTimeoutMs = viewModel::setOtoPlusCandidateTimeoutMs,
+                                onSetOtoPlusMaxRetries = viewModel::setOtoPlusMaxRetries,
+                                onSetOtoPlusDailyBudgetMb = viewModel::setOtoPlusDailyDataBudgetMb,
+                                onSetOtoPlusCooldownMinutes = viewModel::setOtoPlusCooldownMinutes,
+                                onSetOtoPlusPauseOnLowBattery = viewModel::setOtoPlusPauseOnLowBattery,
+                                onStartOtoPlusScan = viewModel::startOtoPlusScan,
+                                onPauseOtoPlusScan = viewModel::pauseOtoPlusScan,
+                                onStopOtoPlusScan = viewModel::stopOtoPlusScan,
+                                onConnectOtoPlusCandidate = { profileId ->
+                                    launchWithVpnPermission {
+                                        viewModel.connectProfileDirectly(context, profileId, "PROXY")
+                                    }
+                                    currentTab = MainDestination.HOME
+                                },
+                                onAddManualAppOnlyPackage = viewModel::addManualAppOnlyPackage,
+                                onSetFloatingBubbleEnabled = viewModel::setFloatingBubbleEnabled,
+                                onSetCheckIpAutoFetchEnabled = viewModel::setCheckIpAutoFetchEnabled,
+                                onSetBootAutoStartEnabled = viewModel::setBootAutoStartEnabled,
+                                onClearWebProxySession = { viewModel.clearWebProxySessionData(context) },
+                                marketplaceContent = {
+                                    MarketplaceScreen(
+                                        language = prefs.language,
+                                        currentUser = currentUser,
+                                        isAdmin = isAdmin,
+                                        publicListings = publicListings,
+                                        featuredSellers = featuredSellers,
+                                        sellerProfile = sellerProfile,
+                                        sellerListings = sellerListings,
+                                        buyerPurchases = buyerPurchases,
+                                        sellerPurchases = sellerPurchases,
+                                        sellerPayouts = sellerPayouts,
+                                        buyerInquiries = buyerInquiries,
+                                        sellerInquiries = sellerInquiries,
+                                        favoriteIds = marketplaceFavorites,
+                                        adminListings = adminListings,
+                                        adminReports = adminReports,
+                                        auditEvents = auditEvents,
+                                        geoPolicy = currentPolicy,
+                                        isPaymentBackendConfigured = viewModel.isPaymentBackendConfigured,
+                                        isBusy = isBusy,
+                                        onSignInGoogle = {
+                                            if (BuildConfig.GOOGLE_SIGN_IN_ENABLED) {
+                                                viewModel.signInWithGoogle(context)
+                                            } else {
+                                                viewModel.showGuestUnavailableMessage()
+                                            }
+                                        },
+                                        onSaveListing = viewModel::saveMarketplaceListing,
+                                        onSendInquiry = viewModel::sendMarketplaceInquiry,
+                                        onReplyInquiry = viewModel::replyMarketplaceInquiry,
+                                        onToggleListingActive = viewModel::toggleListingActive,
+                                        onDeleteListing = viewModel::deleteMarketplaceListing,
+                                        onToggleFavorite = viewModel::toggleMarketplaceFavorite,
+                                        onPurchaseListing = viewModel::purchaseMarketplaceListing,
+                                        onDeliverPurchase = viewModel::deliverPurchasedProfile,
+                                        onRequestRefundOrDispute = viewModel::requestRefundOrDispute,
+                                        onSubmitReview = viewModel::submitMarketplaceReview,
+                                        onReportListing = viewModel::reportMarketplaceListing,
+                                        onRequestStripeOnboarding = viewModel::requestStripeOnboarding,
+                                        onAdminSaveGeoPolicy = viewModel::adminSaveGeoPolicy,
+                                        onAdminModerateListing = viewModel::adminModerateListing,
+                                        onAdminResolveReport = viewModel::adminResolveReport
+                                    )
+                                }
                             )
                         }
                         }

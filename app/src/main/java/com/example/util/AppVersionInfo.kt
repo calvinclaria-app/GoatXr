@@ -3,10 +3,16 @@ package com.example.util
 import com.example.BuildConfig
 
 /**
- * Single authoritative application version source driven directly by Gradle build configuration.
- * Never hardcode release labels independently in UI components.
+ * Single authoritative product identity and version source driven by Gradle BuildConfig.
+ *
+ * V98 branding rule:
+ * - Main visible product identity is "GoatXR Vanilla" (never displays "V98" in the main header).
+ * - Technical versionName/versionCode/applicationId remain dynamically sourced from BuildConfig
+ *   for Settings > About, diagnostics, and release metadata.
  */
 object AppVersionInfo {
+    const val PRODUCT_NAME: String = "GoatXR Vanilla"
+
     val versionName: String
         get() = BuildConfig.VERSION_NAME
 
@@ -21,6 +27,10 @@ object AppVersionInfo {
         return if (clean.isBlank()) "V?" else "V$clean"
     }
 
-    fun headerBrandLabel(rawVersionName: String = versionName): String =
-        "GoatXr ${displayVersionLabel(rawVersionName)}"
+    /** Primary visible header brand name — strictly "GoatXR Melissa". */
+    fun headerBrandLabel(): String = PRODUCT_NAME
+
+    /** Technical label for About / Diagnostics / Release metadata. */
+    fun technicalVersionLabel(rawVersionName: String = versionName, code: Int = versionCode): String =
+        "$PRODUCT_NAME ${displayVersionLabel(rawVersionName)} ($code)"
 }

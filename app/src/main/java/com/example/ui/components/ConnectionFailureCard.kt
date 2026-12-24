@@ -100,14 +100,15 @@ fun ConnectionFailureCard(
         )
     } else null
     val isMissingCore = engineCode == com.example.data.model.EngineErrorCode.CORE_NOT_FOUND ||
-        engineCode == com.example.data.model.EngineErrorCode.CORE_INITIALIZATION_FAILED ||
-        engineCode == com.example.data.model.EngineErrorCode.ABI_NOT_SUPPORTED
+        engineCode == com.example.data.model.EngineErrorCode.ABI_NOT_SUPPORTED ||
+        (category == null && engineCode == com.example.data.model.EngineErrorCode.CORE_INITIALIZATION_FAILED)
 
     val title = when {
         isBlockedProfile -> if (isTr) "Sunucu Politikası Engeli" else "Blocked Server Profile"
         isRegionRestricted -> if (isTr) "Bölgesel Erişim Kısıtlaması" else "Region Restricted"
         isMissingCore && engineCode != null -> engineCode.title(language)
         category != null -> category.localizedTitle(language)
+        engineCode != null -> engineCode.title(language)
         else -> if (isTr) "Bağlantı Kurulamadı" else "Connection Failed"
     }
 
@@ -125,6 +126,7 @@ fun ConnectionFailureCard(
         isMissingCore && engineCode != null -> engineCode.explanation(language)
         telemetry.statusDetail.isNotBlank() -> DiagnosticRedactor.redact(telemetry.statusDetail)
         category != null -> category.localizedExplanation(language, isExitRestriction = telemetry.isExitCountryRestriction)
+        engineCode != null -> engineCode.explanation(language)
         else -> if (isTr) "Uzak sunucuyla güvenli bağlantı doğrulanamadı." else "Could not verify a secure connection to the remote server."
     }
 

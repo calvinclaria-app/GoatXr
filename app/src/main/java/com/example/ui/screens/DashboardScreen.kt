@@ -97,8 +97,12 @@ import com.example.ui.components.GoatGlassCard
 import com.example.ui.components.GoatXrLogo
 import com.example.ui.components.IosConnectionSwitch
 import com.example.ui.components.LiveConnectionReportCard
+import com.example.ui.components.MelissaConnectionCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
+import com.example.vpn.AutoPlusAttemptState
+import com.example.vpn.ConnectionStateMachine
+import com.example.vpn.OtoPlusEngine
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CyanElectric
@@ -138,7 +142,15 @@ fun DashboardScreen(
     connectionReport: com.example.data.model.ConnectionReport = com.example.data.model.ConnectionReport(
         connected = telemetry.state == ConnectionState.CONNECTED,
         protocolLabel = telemetry.protocol?.displayName ?: "—"
-    )
+    ),
+    baselineIpState: com.example.data.remote.GoatIpIntelligence.ExitIpVerificationResult? = null,
+    baselineIpLoading: Boolean = false,
+    onRefreshBaselineIp: () -> Unit = {},
+    onOpenOtoPlus: () -> Unit = {},
+    onOpenWebProxy: () -> Unit = {},
+    onOpenAppOnlyTunnel: () -> Unit = {},
+    autoPlusAttemptState: AutoPlusAttemptState = AutoPlusAttemptState(),
+    onCancelAutoPlus: () -> Unit = {}
 ) {
     val tokens = LocalGoatTokens.current
     val strings = LocalGoatStrings.current
@@ -149,6 +161,45 @@ fun DashboardScreen(
             nowMs = System.currentTimeMillis()
             delay(1000L)
         }
+    }
+
+    val isTr = prefs.language == com.example.i18n.AppLanguage.TR
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    // Trigger pre-VPN baseline Check IP automatically when disconnected and enabled
+    LaunchedEffect(telemetry.state, prefs.checkIpAutoFetchEnabled) {
+        if (telemetry.state == ConnectionState.DISCONNECTED &&
+            prefs.checkIpAutoFetchEnabled &&
+            baselineIpState == null &&
+            !baselineIpLoading
+        ) {
+            onRefreshBaselineIp()
+        }
+    }
+    var showFailureDetails by remember(telemetry.state) {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
+
+    val networkTypeLabel = remember(telemetry.state, nowMs) {
+        runCatching {
+            val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            when {
+                caps == null -> if (isTr) "Çevrimdışı" else "Offline"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> if (isTr) "Mobil Veri" else "Mobile"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                else -> if (isTr) "Diğer" else "Other"
+            }
+        }.getOrDefault("—")
+    }
+
+    val routeModeLabel = when {
+        prefs.experimentalModeEnabled && prefs.experimentalDisclosureAccepted &&
+            prefs.experimentalAppRoutingMode == com.example.data.model.AppRoutingMode.INCLUDE_SELECTED ->
+            if (isTr) "Yalnızca Seçili Uygulama" else "App-only Tunnel"
+        else -> if (isTr) "Cihaz Geneli" else "Device-Wide"
     }
 
     val durationText = if (telemetry.state == ConnectionState.CONNECTED && telemetry.connectedSinceEpochMs > 0L) {
@@ -254,113 +305,51 @@ fun DashboardScreen(
             }
         }
 
-        // Bootstrap Hero Connect Card
+        // V32.1 Single Unified Melissa Connection Card (no duplicate status pill or avatar inside thumb)
         item {
-            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    val stateColor by animateColorAsState(
-                        targetValue = when (telemetry.state) {
-                            ConnectionState.CONNECTED -> EmeraldSafe
-                            ConnectionState.CONNECTING,
-                            ConnectionState.AUTHENTICATING,
-                            ConnectionState.HANDSHAKE_VERIFICATION,
-                            ConnectionState.SCANNING,
-                            ConnectionState.RECONNECTING -> CyanElectric
-                            ConnectionState.SERVER_SELECTED -> TurquoiseVivid
-                            ConnectionState.DISCONNECTING,
-                            ConnectionState.PROFILE_BLOCKED -> AmberWarn
-                            ConnectionState.REGION_RESTRICTED,
-                            ConnectionState.CONNECTION_FAILED,
-                            ConnectionState.CONNECTION_ERROR -> CrimsonAlert
-                            ConnectionState.DISCONNECTED -> MaterialTheme.colorScheme.primary
-                        },
-                        label = "connStateColor"
-                    )
-
-                    StatusBadge(
-                        text = stateLabel,
-                        color = stateColor
-                    )
-
-                    Spacer(Modifier.height(14.dp))
-
-                    IosConnectionSwitch(
-                        state = telemetry.state,
-                        enabled = !isRegionBlocked,
-                        onToggle = onToggleConnect,
-                        stageLabelOverride = if (telemetry.state.isInProgress) telemetry.tunnelVerificationStage.takeIf { it.isNotBlank() } else null
-                    )
-
-                    Spacer(Modifier.height(14.dp))
-
-                    Text(
-                        text = selectedName,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = tokens.cardContentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "$selectedProtocol • ${strings.labelDuration} $durationText",
-                        style = MonoMetricStyle,
-                        color = tokens.cardSecondaryContentColor
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    val displayDetail = when {
-                        telemetry.state.isFailure -> if (prefs.language == com.example.i18n.AppLanguage.TR) {
-                            "Ayrıntılar aşağıdaki tanılama kartında gösteriliyor."
-                        } else {
-                            "See diagnostics card below."
-                        }
-                        telemetry.statusDetail.isBlank() ||
-                            telemetry.statusDetail == "Select a verified profile or configure your own server." ->
-                            strings.statusDefaultSelectPrompt
-                        else -> telemetry.statusDetail
-                    }
-                    Text(
-                        text = displayDetail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (telemetry.state.isFailure) CrimsonAlert else tokens.cardSecondaryContentColor
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    androidx.compose.material3.OutlinedButton(
-                        onClick = onOpenProxyHub,
-                        modifier = Modifier.testTag("dashboard_change_server_button")
-                    ) {
-                        Text(
-                            text = if (selectedProxy == null && selectedVpn == null) {
-                                strings.locOpenProxyHub
-                            } else {
-                                "Sunucu Değiştir"
-                            }
-                        )
-                    }
-                    if (telemetry.state == ConnectionState.CONNECTED && telemetry.isPartialRelay) {
-                        Spacer(Modifier.height(8.dp))
-                        StatusBadge(
-                            text = telemetry.relayScopeSummary.ifBlank { strings.diagHonestRelayBadge },
-                            color = AmberWarn
-                        )
-                    }
-                    if (isTunnelConnected && !isExitVerified) {
-                        Spacer(Modifier.height(6.dp))
-                        StatusBadge(
-                            text = strings.connectedExitIpUnverified,
-                            color = CyanElectric
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = strings.connectedExitIpUnverifiedNote,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.cardSecondaryContentColor
-                        )
-                    }
-                }
+            val melissaSnapshot = remember(telemetry, autoPlusAttemptState) {
+                ConnectionStateMachine.fromLegacyState(
+                    state = telemetry.state,
+                    tunnelVerificationStage = telemetry.tunnelVerificationStage,
+                    errorCategory = telemetry.errorCategory,
+                    autoPlusAttempt = if (autoPlusAttemptState.active) autoPlusAttemptState.attemptNumber else 0,
+                    autoPlusMaxAttempts = if (autoPlusAttemptState.active) autoPlusAttemptState.maxAttempts else 0,
+                    autoPlusCandidateLabel = if (autoPlusAttemptState.active) autoPlusAttemptState.currentCandidateLabel else "",
+                    exitIpVerified = isExitVerified
+                )
             }
+            val conciseReason = when {
+                autoPlusAttemptState.active && autoPlusAttemptState.lastReasonTr.isNotBlank() ->
+                    autoPlusAttemptState.lastReasonTr
+                telemetry.state.isFailure ->
+                    telemetry.errorCategory?.localizedTitle(prefs.language)
+                        ?: telemetry.statusDetail.takeIf { it.isNotBlank() }.orEmpty()
+                isTunnelConnected && telemetry.isPartialRelay ->
+                    telemetry.relayScopeSummary.ifBlank { strings.diagHonestRelayBadge }
+                isTunnelConnected && !isExitVerified ->
+                    strings.connectedExitIpUnverifiedNote
+                telemetry.statusDetail.isBlank() ||
+                    telemetry.statusDetail == "Select a verified profile or configure your own server." ->
+                    strings.statusDefaultSelectPrompt
+                else -> telemetry.statusDetail
+            }
+            MelissaConnectionCard(
+                snapshot = melissaSnapshot,
+                selectedServerName = selectedName,
+                selectedProtocolLabel = selectedProtocol,
+                countryLabel = if (activeCountryCode != "UN") activeCountryCode else "",
+                durationText = durationText,
+                conciseStatusLine = conciseReason,
+                isTurkish = isTr,
+                enabled = !isRegionBlocked,
+                animationsEnabled = prefs.themeConfig.animationsEnabled,
+                onPrimaryAction = onToggleConnect,
+                onCancelRetry = onCancelAutoPlus,
+                onChangeServer = onOpenProxyHub,
+                onOpenDiagnostics = {
+                    showFailureDetails = !showFailureDetails
+                }
+            )
         }
 
         // V28 Compact GOAT IP Intelligence Card (real values only; never fabricates IPs)
@@ -400,31 +389,75 @@ fun DashboardScreen(
                 Spacer(Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("IPv4", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
-                        Text(ipv4Display, style = MonoMetricStyle, color = tokens.cardContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = if (isTr) "Mevcut İnternet IP'si (VPN Öncesi)" else "Current Internet IP (Pre-VPN)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.cardSecondaryContentColor,
+                            maxLines = 2
+                        )
+                        val baseIp = when {
+                            baselineIpLoading -> if (isTr) "Kontrol ediliyor…" else "Checking…"
+                            baselineIpState?.primaryIp?.isNotBlank() == true -> baselineIpState.primaryIp
+                            !prefs.checkIpAutoFetchEnabled -> if (isTr) "Otomatik sorgu kapalı" else "Auto-fetch off"
+                            else -> "—"
+                        }
+                        Text(
+                            text = baseIp,
+                            style = MonoMetricStyle,
+                            color = CyanElectric,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("dashboard_baseline_ip_value")
+                        )
+                        val baseStatus = when (baselineIpState?.status) {
+                            com.example.data.remote.GoatIpIntelligence.ExitIpVerificationStatus.VERIFIED -> "VERIFIED"
+                            com.example.data.remote.GoatIpIntelligence.ExitIpVerificationStatus.PARTIAL -> "SINGLE_SOURCE / PARTIAL"
+                            com.example.data.remote.GoatIpIntelligence.ExitIpVerificationStatus.MISMATCH -> "DISAGREED"
+                            com.example.data.remote.GoatIpIntelligence.ExitIpVerificationStatus.FAILED -> "FAILED"
+                            else -> "—"
+                        }
+                        Text(
+                            text = "$baseStatus • ${baselineIpState?.countryIso2?.ifBlank { "—" } ?: "—"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.cardSecondaryContentColor
+                        )
                         Spacer(Modifier.height(4.dp))
-                        Text("Ülke (ISO)", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
-                        Text(verifiedIso, style = MonoMetricStyle, color = tokens.cardContentColor)
+                        Text(if (isTr) "VPN Çıkış IP'si (IPv4)" else "VPN Exit IP (IPv4)", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
+                        Text(ipv4Display, style = MonoMetricStyle, color = if (isExitVerified) EmeraldSafe else tokens.cardContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(4.dp))
-                        Text("Tünel Durumu", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
-                        Text(if (isTunnelConnected) "Aktif" else "Kapalı", style = MaterialTheme.typography.bodySmall, color = if (isTunnelConnected) EmeraldSafe else tokens.cardSecondaryContentColor)
+                        Text(if (isTr) "Ağ / Rota" else "Network / Route", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
+                        Text("$networkTypeLabel • $routeModeLabel", style = MaterialTheme.typography.bodySmall, color = tokens.cardContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(if (isTr) "Sunucu (Maskeli)" else "Server (Masked)", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
+                        val rawHost = selectedProxy?.host ?: selectedVpn?.host.orEmpty()
+                        Text(OtoPlusEngine.maskHost(rawHost), style = MonoMetricStyle, color = tokens.cardContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(4.dp))
                         Text("IPv6", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
                         Text(ipv6Display, style = MonoMetricStyle, color = tokens.cardContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(4.dp))
-                        Text("Sağlayıcı Uyumu", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
-                        Text(telemetry.providerAgreementLabel.ifBlank { "—" }, style = MaterialTheme.typography.bodySmall, color = tokens.cardContentColor)
+                        Text("Kill Switch", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
+                        Text(if (isTr) "Aktif Değil" else "Not Active", style = MaterialTheme.typography.bodySmall, color = AmberWarn)
                         Spacer(Modifier.height(4.dp))
                         Text("DNS / Son Test", style = MaterialTheme.typography.labelSmall, color = tokens.cardSecondaryContentColor)
                         Text("${telemetry.dnsLeakStatusLabel.ifBlank { "NOT_TESTED" }} • $lastCheckedLabel", style = MaterialTheme.typography.bodySmall, color = tokens.cardSecondaryContentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (isTr) {
+                        "IP durumu ağ ve bağlantı değişikliğinde otomatik güncellenir; geçmişe yazılmaz."
+                    } else {
+                        "IP status refreshes automatically on network or connection changes; never saved to history."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.cardSecondaryContentColor
+                )
             }
         }
 
-        // Modern V8.5 Connection Failure Diagnostic Panel
-        if (telemetry.state.isFailure) {
+        // Expandable V32.1 Failure Diagnostics (opened via "Tanılamayı Gör" on the single connection card)
+        if (telemetry.state.isFailure && showFailureDetails) {
             item {
                 ConnectionFailureCard(
                     telemetry = telemetry,
@@ -432,7 +465,10 @@ fun DashboardScreen(
                     onRetry = { onDiagnosticRecovery(DiagnosticRecoveryAction.RETRY_CONNECTION) },
                     onChangeServer = { onDiagnosticRecovery(DiagnosticRecoveryAction.OPEN_LOCATIONS) },
                     onOpenDiagnostics = { onDiagnosticRecovery(DiagnosticRecoveryAction.OPEN_CONNECTION_LAB) },
-                    onReturnHome = onReturnHomeFromFailure,
+                    onReturnHome = {
+                        showFailureDetails = false
+                        onReturnHomeFromFailure()
+                    },
                     onTestEndpoint = onOpenEngineHealth,
                     onAskAi = onOpenAiAssistant
                 )
@@ -628,6 +664,31 @@ fun DashboardScreen(
                         title = strings.setRouteLabTitle,
                         tint = AmberWarn,
                         onClick = onOpenConnectionLab
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickAccessTile(
+                        modifier = Modifier.weight(1f).testTag("quick_access_oto_plus"),
+                        icon = Icons.Rounded.Bolt,
+                        title = "Oto Plus",
+                        tint = EmeraldSafe,
+                        onClick = onOpenOtoPlus
+                    )
+                    QuickAccessTile(
+                        modifier = Modifier.weight(1f).testTag("quick_access_web_proxy"),
+                        icon = Icons.Rounded.Public,
+                        title = "Web Proxy",
+                        tint = CyanElectric,
+                        onClick = onOpenWebProxy
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickAccessTile(
+                        modifier = Modifier.weight(1f).testTag("quick_access_app_only_tunnel"),
+                        icon = Icons.Rounded.Shield,
+                        title = "App-only Tunnel",
+                        tint = TurquoiseVivid,
+                        onClick = onOpenAppOnlyTunnel
                     )
                 }
             }

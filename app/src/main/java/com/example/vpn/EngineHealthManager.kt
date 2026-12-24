@@ -89,9 +89,13 @@ object EngineHealthManager {
                 NativeCoreStatus.CORE_READY -> EngineHealthState.ENGINE_READY
                 NativeCoreStatus.CORE_LOADING -> EngineHealthState.ENGINE_INITIALIZING
                 NativeCoreStatus.CORE_MISSING -> EngineHealthState.ENGINE_MISSING
-                NativeCoreStatus.CORE_UNSUPPORTED_ABI -> EngineHealthState.ENGINE_UNSUPPORTED
+                NativeCoreStatus.CORE_UNSUPPORTED_ABI,
+                NativeCoreStatus.CORE_LICENSE_BLOCKED,
+                NativeCoreStatus.CORE_CONFIG_UNSUPPORTED -> EngineHealthState.ENGINE_UNSUPPORTED
                 NativeCoreStatus.CORE_INITIALIZATION_FAILED,
-                NativeCoreStatus.CORE_INTEGRITY_FAILED -> EngineHealthState.ENGINE_FAILED
+                NativeCoreStatus.CORE_INTEGRITY_FAILED,
+                NativeCoreStatus.CORE_TEST_FAILED,
+                NativeCoreStatus.CORE_RUNTIME_FAILED -> EngineHealthState.ENGINE_FAILED
             }
             EngineHealthReport(
                 engineId = core.id,

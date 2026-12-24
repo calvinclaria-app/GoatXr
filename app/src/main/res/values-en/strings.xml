@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">GoatXr</string>
+    <string name="app_name">GoatXR Vanilla</string>
     <string name="vpn_notification_channel_name">GoatXr VPN Tunnel</string>
     <string name="vpn_notification_channel_desc">Displays active VPN tunnel status and live connection controls</string>
     <string name="community_warning_title">COMMUNITY SERVER — USE AT YOUR OWN RISK</string>

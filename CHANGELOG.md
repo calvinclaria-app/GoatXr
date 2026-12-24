@@ -1,5 +1,56 @@
 # Changelog
 
+## Version 32.1 — Connection UX & Native Core Repair (local candidate; versionCode 54)
+
+### P0 — Single Melissa Connection Card & State Machine
+- Replaced duplicate status badge / `MelissaMascotStatusPill` / hero switch on `DashboardScreen` with a single unified **`MelissaConnectionCard`** featuring a blended PG-13 full/half-body vector Goat Man background scene (`NEUTRAL`, `RUNNING`, `PRAYING`, `LANDSCAPE_SUCCESS`, `CONCERNED`, `DISCONNECTING`).
+- Added canonical 13-state **`ConnectionStateMachine`** (`IDLE`, `PREPARING`, `PERMISSION_REQUIRED`, `ENGINE_LOADING`, `CONNECTING`, `TUN_ESTABLISHING`, `HANDSHAKING`, `VERIFYING_EXIT_IP`, `CONNECTED`, `RETRYING`, `DISCONNECTING`, `FAILED`, `REVOKED`) with illegal-transition rejection and duplicate Connect tap guard.
+- Fixed root-cause error masking in **`TunEngineAdapter.resolveEngineErrorCode`** and **`ConnectionFailureCard`** so network/proxy/auth/timeout errors are never replaced with generic `"VPN core initialization failed."`.
+- Removed the manual `"Refresh IP"` button from the primary dashboard IP card (replaced with automatic debounced refresh via `NetworkChangeObserver`) and updated unmeasured packet loss to display `"Ölçülmedi"` instead of `0%`.
+
+### P0 — Modular Native Core Adapters & Honest Registry
+- Expanded `NativeCoreStatus` to all 9 canonical statuses (`CORE_READY`, `CORE_LOADING`, `CORE_MISSING`, `CORE_UNSUPPORTED_ABI`, `CORE_INTEGRITY_FAILED`, `CORE_LICENSE_BLOCKED`, `CORE_CONFIG_UNSUPPORTED`, `CORE_INITIALIZATION_FAILED`, `CORE_RUNTIME_FAILED`).
+- Added unified `VpnEngineAdapter` contract, single-TUN-owner `EngineSessionController`, `LibboxEngineAdapter` (GPL-3.0 gate + JSON config builder + redaction), `Tun2SocksEngineAdapter` (TCP-only HTTP/SOCKS4 + SOCKS5 UDP echo gate), and `OpenVpn3EngineAdapter` (`.ovpn` parser + PEM redaction).
+- Updated `OpenSourceRegistry` with accurate upstream licenses (`WireGuard Apache-2.0`, `sing-box GPL-3.0`, `tun2socks MIT`, `OpenVPN 3 AGPL-3.0 OR MPL-2.0`).
+
+### P1 — Auto Plus Failover & NetworkChangeObserver
+- Added permission-minimal debounced **`NetworkChangeObserver`** (zero location/SSID/BSSID permissions) wired into `GoatXrViewModel`.
+- Added bounded **`AutoPlusCoordinator`** (max 5 attempts default, no duplicate candidates per cycle, skips non-retryable categories & unsupported cores, exponential backoff + cooldown, protects purchased/private `WEBSHARE` proxies unless opted in, cancel action, never hijacks an already-connected session).
+
+### BLOCKED / Honest Gaps
+- `sing-box/libbox`, `tun2socks`, and `OpenVPN 3 Core` native binaries **are NOT bundled** in this build (`go`, `gomobile`, `cmake`, `ninja`, and Android NDK are absent in the build environment; `sing-box` also requires GPL-3.0 root license resolution).
+- Signed release (`my-upload-key.jks`), Git branch/PR (no `.git`), Play Console preflight, and live Android device/ADB tests remain `BLOCKED`.
+
+---
+
+## Version 32.0 — GoatXR Melissa (versionCode 54 — local debug candidate; Play Console preflight BLOCKED)
+
+### P0 — Brand & Identity
+- Rebranded primary visible app name and header to **`GoatXR Melissa`** (`strings.xml`, `values-en/strings.xml`, `metadata.json`, `settings.gradle.kts`, `AppVersionInfo.PRODUCT_NAME`).
+- Added dynamic **App Information** card in `AboutGoatXrSubScreen` showing product name, `versionName` (`32.0`), `versionCode` (`54`), and `applicationId`.
+
+### P1 — Home Dashboard, Melissa Mascot & Check IP
+- Added lightweight PG-13 vector **`MelissaMascotBadge` / `MelissaMascotStatusPill`** (connected sunglasses goat, reconnecting hopeful goat, disconnected calm goat, error concerned goat; respects `ANIMATOR_DURATION_SCALE` and pauses in background; zero tobacco/alcohol/adult imagery).
+- Separated pre-VPN baseline IP (**"Mevcut İnternet IP'si (VPN Öncesi)"**) from post-connect **"VPN Çıkış IP'si"** using Amazon Check IP primary + IPify + Cloudflare Trace fallback (`baselineIpState`, strictly in-memory, never saved to history).
+- Added real network type (`Wi-Fi`/`Mobile`/`Ethernet`), route mode (`Cihaz Geneli` vs `Yalnızca Seçili Uygulama`), masked server host, and honest Kill Switch status (`Aktif Değil`).
+
+### P2 — Oto Plus & NAT Traversal
+- Created **`OtoPlusEngine`** and **`OtoPlusScreen`** (OFF by default behind explicit disclosure; excludes legacy PPTP; purchased/owned priority; free public sources OFF by default; bounded candidate cap, timeout, retries, daily data budget, cooldown, low-battery pause; credential-free summaries).
+- Added honest **NAT Traversal / UDP Ulaşılabilirlik** card to `ProtocolsScreen` (`TURN: NOT CONFIGURED`, no fake "Proxy NAT" protocol).
+
+### P3 — Web Proxy & Secondary Marketplace
+- Replaced primary bottom-nav `MARKETPLACE` with **`WEB_PROXY`** (`WebProxyBrowserScreen`), a hardened ephemeral mobile browser (zero Google/Chrome branding, strict TLS cancelling invalid certs, blocks `javascript:`/`file:`/`content:`/`data:`/`intent:`, zero JS bridges, honest Direct vs Tunnel route indicator, reduced-data toggle, session wipe).
+- Preserved full `MarketplaceScreen` and all data/models/Firebase/backend integrations under **`Settings > Marketplace`** and the Web Proxy toolbar button.
+
+### P4/P5 — App-only Tunnel & Opt-in Boot Reminder
+- Upgraded `AppConvertScreen` to **`App-only Tunnel`** with `"Diğer uygulamalar normal ağı kullanır"` disclosure, manual package validation via `PackageManager` (no `QUERY_ALL_PACKAGES`), and optional OFF-by-default status bubble toggle.
+- Added strictly opt-in `GoatVpnBootReceiver` (`bootAutoStartEnabled` defaults OFF) that never bypasses `VpnService.prepare()` and posts a reconnect reminder notification.
+
+### Known External Blockers
+- Signed release (`my-upload-key.jks`), Git branch/PR (no `.git` directory), Play Console `versionCode` preflight, real Android device/ADB tests, and live TURN/Relay backend remain `BLOCKED` / `NOT CONFIGURED`.
+
+---
+
 ## Version 28.0 (versionCode 53 — local candidate; Play Console max check BLOCKED)
 
 ### P0/P1 — Transport & GOAT IP Intelligence

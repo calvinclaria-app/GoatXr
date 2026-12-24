@@ -46,7 +46,7 @@ enum class InterfaceDensity(val label: String, val paddingScale: Float) {
 
 @Immutable
 data class ThemeConfiguration(
-    val themeStyle: GoatThemeStyle = GoatThemeStyle.MATERIAL_UI,
+    val themeStyle: GoatThemeStyle = GoatThemeStyle.IOS,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val darkMode: Boolean = true,
     val accent: GoatAccent = GoatAccent.CYAN,
@@ -120,7 +120,7 @@ fun GoatXrTheme(
     }
 
     val cardCorner = when (config.themeStyle) {
-        GoatThemeStyle.IOS -> 20.dp
+        GoatThemeStyle.IOS -> 22.dp
         GoatThemeStyle.MATERIAL_UI -> 18.dp
         GoatThemeStyle.GLASS_AERO -> 22.dp
         GoatThemeStyle.METRO_UI -> 6.dp

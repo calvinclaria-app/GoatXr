@@ -159,7 +159,7 @@ object TunEngineAdapter {
         category: ConnectionErrorCategory?,
         detail: String = "",
         isNativeLoaded: Boolean = false
-    ): EngineErrorCode {
+    ): EngineErrorCode? {
         val d = detail.lowercase()
         return when (category) {
             ConnectionErrorCategory.VPN_PERMISSION_DENIED,
@@ -177,12 +177,30 @@ object TunEngineAdapter {
             ConnectionErrorCategory.UNSUPPORTED_PROTOCOL -> {
                 if (!isNativeLoaded) EngineErrorCode.CORE_NOT_FOUND else EngineErrorCode.CORE_INITIALIZATION_FAILED
             }
+            // Specific network/proxy/auth/config failures must NEVER be masked as generic "VPN core initialization failed."
+            ConnectionErrorCategory.CONNECTION_TIMEOUT,
+            ConnectionErrorCategory.CONNECTION_REFUSED,
+            ConnectionErrorCategory.HOST_UNREACHABLE,
+            ConnectionErrorCategory.PROXY_UNAVAILABLE,
+            ConnectionErrorCategory.AUTHENTICATION_FAILURE,
+            ConnectionErrorCategory.HTTP_CONNECT_FAILURE,
+            ConnectionErrorCategory.TLS_CERTIFICATE_FAILURE,
+            ConnectionErrorCategory.INVALID_PROXY_CONFIG,
+            ConnectionErrorCategory.REMOTE_SERVER_REJECTION,
+            ConnectionErrorCategory.NETWORK_UNAVAILABLE,
+            ConnectionErrorCategory.NETWORK_CHANGED_OR_DISCONNECTED,
+            ConnectionErrorCategory.SOCKET_PROTECTION_FAILURE,
+            ConnectionErrorCategory.VPN_SERVICE_STARTUP_FAILURE,
+            ConnectionErrorCategory.IPV4_IPV6_ROUTING_FAILURE,
+            ConnectionErrorCategory.MTU_PACKET_SIZE_ISSUE,
+            ConnectionErrorCategory.COUNTRY_ACCESS_RESTRICTION -> null
             else -> when {
-                d.contains("abi_not_supported") -> EngineErrorCode.ABI_NOT_SUPPORTED
-                d.contains("core_not_found") || d.contains("not bundled") || d.contains("not linked") -> EngineErrorCode.CORE_NOT_FOUND
+                d.contains("abi_not_supported") || d.contains("core_unsupported_abi") -> EngineErrorCode.ABI_NOT_SUPPORTED
+                d.contains("core_not_found") || d.contains("core_missing") || d.contains("not bundled") || d.contains("not linked") -> EngineErrorCode.CORE_NOT_FOUND
                 d.contains("exit ip") -> EngineErrorCode.EXIT_IP_VERIFICATION_FAILED
                 d.contains("tunnel") && d.contains("verif") -> EngineErrorCode.TUNNEL_VERIFICATION_FAILED
-                else -> EngineErrorCode.CORE_INITIALIZATION_FAILED
+                d.contains("core_init") || d.contains("engine") -> EngineErrorCode.CORE_INITIALIZATION_FAILED
+                else -> null
             }
         }
     }

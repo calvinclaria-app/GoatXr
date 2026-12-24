@@ -81,7 +81,27 @@ data class UserPreferencesSnapshot(
     val smartFailoverMode: SmartFailoverMode = SmartFailoverMode.OFF,
     val smartFailoverMaxAttempts: Int = SmartFailoverEngine.DEFAULT_MAX_ATTEMPTS,
     // V22.2 Three-stage cinematic intro completion flag
-    val introCompleted: Boolean = false
+    val introCompleted: Boolean = false,
+    // V32 GoatXR Melissa additive preferences (all automatic/background behaviors default OFF or safe)
+    val checkIpAutoFetchEnabled: Boolean = true,
+    val otoPlusEnabled: Boolean = false,
+    val otoPlusDisclosureAccepted: Boolean = false,
+    val otoPlusAutoScanOnStart: Boolean = false,
+    val otoPlusAutoReconnect: Boolean = true,
+    val otoPlusScanWifi: Boolean = true,
+    val otoPlusScanMobile: Boolean = false,
+    val otoPlusScanRoaming: Boolean = false,
+    val otoPlusPrioritizePurchased: Boolean = true,
+    val otoPlusAllowFreeSources: Boolean = false,
+    val otoPlusMaxCandidates: Int = 15,
+    val otoPlusCandidateTimeoutMs: Int = 4500,
+    val otoPlusMaxRetries: Int = 1,
+    val otoPlusDailyDataBudgetMb: Int = 10,
+    val otoPlusCooldownMinutes: Int = 15,
+    val otoPlusPauseOnLowBattery: Boolean = true,
+    val webProxyReducedData: Boolean = false,
+    val bootAutoStartEnabled: Boolean = false,
+    val floatingBubbleEnabled: Boolean = false
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -124,6 +144,26 @@ class PreferencesRepository(private val context: Context) {
         val SMART_FAILOVER_MODE = stringPreferencesKey("smart_failover_mode")
         val SMART_FAILOVER_MAX_ATTEMPTS = intPreferencesKey("smart_failover_max_attempts")
         val INTRO_COMPLETED = booleanPreferencesKey("intro_completed_v22")
+        // V32 GoatXR Melissa keys
+        val CHECK_IP_AUTO_FETCH = booleanPreferencesKey("v32_check_ip_auto_fetch")
+        val OTO_PLUS_ENABLED = booleanPreferencesKey("v32_oto_plus_enabled")
+        val OTO_PLUS_DISCLOSURE = booleanPreferencesKey("v32_oto_plus_disclosure")
+        val OTO_PLUS_AUTO_SCAN_START = booleanPreferencesKey("v32_oto_plus_auto_scan_start")
+        val OTO_PLUS_AUTO_RECONNECT = booleanPreferencesKey("v32_oto_plus_auto_reconnect")
+        val OTO_PLUS_SCAN_WIFI = booleanPreferencesKey("v32_oto_plus_scan_wifi")
+        val OTO_PLUS_SCAN_MOBILE = booleanPreferencesKey("v32_oto_plus_scan_mobile")
+        val OTO_PLUS_SCAN_ROAMING = booleanPreferencesKey("v32_oto_plus_scan_roaming")
+        val OTO_PLUS_PRIORITIZE_PURCHASED = booleanPreferencesKey("v32_oto_plus_prioritize_purchased")
+        val OTO_PLUS_ALLOW_FREE_SOURCES = booleanPreferencesKey("v32_oto_plus_allow_free_sources")
+        val OTO_PLUS_MAX_CANDIDATES = intPreferencesKey("v32_oto_plus_max_candidates")
+        val OTO_PLUS_TIMEOUT_MS = intPreferencesKey("v32_oto_plus_timeout_ms")
+        val OTO_PLUS_MAX_RETRIES = intPreferencesKey("v32_oto_plus_max_retries")
+        val OTO_PLUS_DAILY_BUDGET_MB = intPreferencesKey("v32_oto_plus_daily_budget_mb")
+        val OTO_PLUS_COOLDOWN_MIN = intPreferencesKey("v32_oto_plus_cooldown_min")
+        val OTO_PLUS_PAUSE_LOW_BATTERY = booleanPreferencesKey("v32_oto_plus_pause_low_battery")
+        val WEB_PROXY_REDUCED_DATA = booleanPreferencesKey("v32_web_proxy_reduced_data")
+        val BOOT_AUTO_START = booleanPreferencesKey("v32_boot_auto_start")
+        val FLOATING_BUBBLE_ENABLED = booleanPreferencesKey("v32_floating_bubble_enabled")
     }
 
     val preferencesFlow: Flow<UserPreferencesSnapshot> = context.goatDataStore.data.map { prefs ->
@@ -194,7 +234,26 @@ class PreferencesRepository(private val context: Context) {
             smartFailoverMaxAttempts = SmartFailoverEngine.clampMaxAttempts(
                 prefs[Keys.SMART_FAILOVER_MAX_ATTEMPTS] ?: SmartFailoverEngine.DEFAULT_MAX_ATTEMPTS
             ),
-            introCompleted = prefs[Keys.INTRO_COMPLETED] ?: false
+            introCompleted = prefs[Keys.INTRO_COMPLETED] ?: false,
+            checkIpAutoFetchEnabled = prefs[Keys.CHECK_IP_AUTO_FETCH] ?: true,
+            otoPlusEnabled = prefs[Keys.OTO_PLUS_ENABLED] ?: false,
+            otoPlusDisclosureAccepted = prefs[Keys.OTO_PLUS_DISCLOSURE] ?: false,
+            otoPlusAutoScanOnStart = prefs[Keys.OTO_PLUS_AUTO_SCAN_START] ?: false,
+            otoPlusAutoReconnect = prefs[Keys.OTO_PLUS_AUTO_RECONNECT] ?: true,
+            otoPlusScanWifi = prefs[Keys.OTO_PLUS_SCAN_WIFI] ?: true,
+            otoPlusScanMobile = prefs[Keys.OTO_PLUS_SCAN_MOBILE] ?: false,
+            otoPlusScanRoaming = prefs[Keys.OTO_PLUS_SCAN_ROAMING] ?: false,
+            otoPlusPrioritizePurchased = prefs[Keys.OTO_PLUS_PRIORITIZE_PURCHASED] ?: true,
+            otoPlusAllowFreeSources = prefs[Keys.OTO_PLUS_ALLOW_FREE_SOURCES] ?: false,
+            otoPlusMaxCandidates = (prefs[Keys.OTO_PLUS_MAX_CANDIDATES] ?: 15).coerceIn(3, 50),
+            otoPlusCandidateTimeoutMs = (prefs[Keys.OTO_PLUS_TIMEOUT_MS] ?: 4500).coerceIn(1500, 15000),
+            otoPlusMaxRetries = (prefs[Keys.OTO_PLUS_MAX_RETRIES] ?: 1).coerceIn(0, 3),
+            otoPlusDailyDataBudgetMb = (prefs[Keys.OTO_PLUS_DAILY_BUDGET_MB] ?: 10).coerceIn(1, 200),
+            otoPlusCooldownMinutes = (prefs[Keys.OTO_PLUS_COOLDOWN_MIN] ?: 15).coerceIn(1, 120),
+            otoPlusPauseOnLowBattery = prefs[Keys.OTO_PLUS_PAUSE_LOW_BATTERY] ?: true,
+            webProxyReducedData = prefs[Keys.WEB_PROXY_REDUCED_DATA] ?: false,
+            bootAutoStartEnabled = prefs[Keys.BOOT_AUTO_START] ?: false,
+            floatingBubbleEnabled = prefs[Keys.FLOATING_BUBBLE_ENABLED] ?: false
         )
     }
 
@@ -336,5 +395,82 @@ class PreferencesRepository(private val context: Context) {
         context.goatDataStore.edit {
             it[Keys.INTRO_COMPLETED] = completed
         }
+    }
+
+    // --- V32 GoatXR Melissa Setters ---
+    suspend fun setCheckIpAutoFetchEnabled(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.CHECK_IP_AUTO_FETCH] = enabled }
+    }
+
+    suspend fun setOtoPlusEnabled(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_ENABLED] = enabled }
+    }
+
+    suspend fun setOtoPlusDisclosureAccepted(accepted: Boolean) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_DISCLOSURE] = accepted }
+    }
+
+    suspend fun setOtoPlusAutoScanOnStart(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_AUTO_SCAN_START] = enabled }
+    }
+
+    suspend fun setOtoPlusAutoReconnect(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_AUTO_RECONNECT] = enabled }
+    }
+
+    suspend fun setOtoPlusScanWifi(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_SCAN_WIFI] = enabled }
+    }
+
+    suspend fun setOtoPlusScanMobile(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_SCAN_MOBILE] = enabled }
+    }
+
+    suspend fun setOtoPlusScanRoaming(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_SCAN_ROAMING] = enabled }
+    }
+
+    suspend fun setOtoPlusPrioritizePurchased(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_PRIORITIZE_PURCHASED] = enabled }
+    }
+
+    suspend fun setOtoPlusAllowFreeSources(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_ALLOW_FREE_SOURCES] = enabled }
+    }
+
+    suspend fun setOtoPlusMaxCandidates(count: Int) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_MAX_CANDIDATES] = count.coerceIn(3, 50) }
+    }
+
+    suspend fun setOtoPlusCandidateTimeoutMs(timeoutMs: Int) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_TIMEOUT_MS] = timeoutMs.coerceIn(1500, 15000) }
+    }
+
+    suspend fun setOtoPlusMaxRetries(retries: Int) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_MAX_RETRIES] = retries.coerceIn(0, 3) }
+    }
+
+    suspend fun setOtoPlusDailyDataBudgetMb(mb: Int) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_DAILY_BUDGET_MB] = mb.coerceIn(1, 200) }
+    }
+
+    suspend fun setOtoPlusCooldownMinutes(minutes: Int) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_COOLDOWN_MIN] = minutes.coerceIn(1, 120) }
+    }
+
+    suspend fun setOtoPlusPauseOnLowBattery(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.OTO_PLUS_PAUSE_LOW_BATTERY] = enabled }
+    }
+
+    suspend fun setWebProxyReducedData(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.WEB_PROXY_REDUCED_DATA] = enabled }
+    }
+
+    suspend fun setBootAutoStartEnabled(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.BOOT_AUTO_START] = enabled }
+    }
+
+    suspend fun setFloatingBubbleEnabled(enabled: Boolean) {
+        context.goatDataStore.edit { it[Keys.FLOATING_BUBBLE_ENABLED] = enabled }
     }
 }

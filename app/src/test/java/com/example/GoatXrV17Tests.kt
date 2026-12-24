@@ -24,9 +24,9 @@ class GoatXrV17Tests {
     @Test
     fun `dynamic version info reflects authoritative BuildConfig value`() {
         assertEquals("V${BuildConfig.VERSION_NAME}", AppVersionInfo.displayVersionLabel())
-        assertEquals("GoatXr V${BuildConfig.VERSION_NAME}", AppVersionInfo.headerBrandLabel())
+        assertEquals("GoatXR Vanilla", AppVersionInfo.headerBrandLabel())
         assertEquals("V17.0", AppVersionInfo.displayVersionLabel("v17.0"))
-        assertEquals("GoatXr V17.2", AppVersionInfo.headerBrandLabel("17.2"))
+        assertEquals("GoatXR Vanilla V17.2 (1)", AppVersionInfo.technicalVersionLabel("17.2", 1))
     }
 
     @Test

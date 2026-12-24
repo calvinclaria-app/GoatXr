@@ -383,8 +383,8 @@ class GoatXrV28Tests {
 
     @Test
     fun appVersionInfo_matchesV28BuildConfig() {
-        assertEquals("28.0", AppVersionInfo.versionName)
-        assertEquals(53, AppVersionInfo.versionCode)
-        assertEquals("GoatXr V28.0", AppVersionInfo.headerBrandLabel())
+        assertEquals("98.0", AppVersionInfo.versionName)
+        assertEquals(98, AppVersionInfo.versionCode)
+        assertEquals("GoatXR Vanilla", AppVersionInfo.headerBrandLabel())
     }
 }

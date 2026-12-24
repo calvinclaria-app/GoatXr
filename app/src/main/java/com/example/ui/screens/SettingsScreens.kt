@@ -51,6 +51,8 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -138,7 +140,9 @@ enum class SettingsSubRoute(val title: String, val subtitle: String, val icon: I
     DNS("DNS Management", "Cloudflare, Google, OpenDNS, DoH/DoT & leak guard", Icons.Rounded.Dns),
     CONNECTION_LAB("Connection Lab", "Socket protection, DoH/DoT, MTU, timeouts & diagnostics", Icons.Rounded.BugReport),
     APP_FILTER("Smart App Filter", "Per-app VPN bypass or include routing", Icons.Rounded.Apps),
-    EXPERIMENTAL_LAB("GoatXr Experimental Lab", "App Convert — VpnService per-app routing (no APK patching)", Icons.Rounded.Science),
+    EXPERIMENTAL_LAB("App-only Tunnel", "Route only selected apps via VpnService (no APK patching)", Icons.Rounded.Science),
+    OTO_PLUS("Oto Plus", "Bounded automatic proxy scanning & explainable scoring", Icons.Rounded.AutoMode),
+    MARKETPLACE("Marketplace", "Listings, seller/buyer orders & moderation (secondary)", Icons.Rounded.Storefront),
     API_MANAGER("Custom API Manager", "Configure external proxy API feeds & refresh rules", Icons.Rounded.SettingsApplications),
     WEBSHARE("Webshare Provider", "Manage Keystore-encrypted Webshare API tokens", Icons.Rounded.CloudQueue),
     FILE_CENTER("GoatXr File Center", "Safe SAF config, ZIP & document inspection", Icons.Rounded.FolderOpen),
@@ -240,7 +244,34 @@ fun SettingsRootScreen(
     onUseStandardProxyMode: () -> Unit,
     onSetSmartFailoverMode: (SmartFailoverMode) -> Unit = {},
     onSetSmartFailoverMaxAttempts: (Int) -> Unit = {},
-    onReplayIntro: () -> Unit = {}
+    onReplayIntro: () -> Unit = {},
+    // V32 GoatXR Melissa parameters
+    otoPlusScanState: com.example.vpn.OtoPlusEngine.OtoPlusScanState = com.example.vpn.OtoPlusEngine.OtoPlusScanState(),
+    onAcceptOtoPlusDisclosure: () -> Unit = {},
+    onSetOtoPlusEnabled: (Boolean) -> Unit = {},
+    onSetOtoPlusAutoScanOnStart: (Boolean) -> Unit = {},
+    onSetOtoPlusAutoReconnect: (Boolean) -> Unit = {},
+    onSetOtoPlusScanWifi: (Boolean) -> Unit = {},
+    onSetOtoPlusScanMobile: (Boolean) -> Unit = {},
+    onSetOtoPlusScanRoaming: (Boolean) -> Unit = {},
+    onSetOtoPlusPrioritizePurchased: (Boolean) -> Unit = {},
+    onSetOtoPlusAllowFreeSources: (Boolean) -> Unit = {},
+    onSetOtoPlusMaxCandidates: (Int) -> Unit = {},
+    onSetOtoPlusTimeoutMs: (Int) -> Unit = {},
+    onSetOtoPlusMaxRetries: (Int) -> Unit = {},
+    onSetOtoPlusDailyBudgetMb: (Int) -> Unit = {},
+    onSetOtoPlusCooldownMinutes: (Int) -> Unit = {},
+    onSetOtoPlusPauseOnLowBattery: (Boolean) -> Unit = {},
+    onStartOtoPlusScan: () -> Unit = {},
+    onPauseOtoPlusScan: () -> Unit = {},
+    onStopOtoPlusScan: () -> Unit = {},
+    onConnectOtoPlusCandidate: (String) -> Unit = {},
+    onAddManualAppOnlyPackage: (String) -> Unit = {},
+    onSetFloatingBubbleEnabled: (Boolean) -> Unit = {},
+    onSetCheckIpAutoFetchEnabled: (Boolean) -> Unit = {},
+    onSetBootAutoStartEnabled: (Boolean) -> Unit = {},
+    onClearWebProxySession: () -> Unit = {},
+    marketplaceContent: @Composable () -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
 
@@ -345,8 +376,35 @@ fun SettingsRootScreen(
                 onSetRoutingMode = onSetExperimentalRoutingMode,
                 onSetExperimentalModeEnabled = onSetExperimentalModeEnabled,
                 onAcceptDisclosureAndEnable = onAcceptExperimentalDisclosure,
-                onUseStandardProxyInstead = onUseStandardProxyMode
+                onUseStandardProxyInstead = onUseStandardProxyMode,
+                onAddManualPackage = onAddManualAppOnlyPackage,
+                onSetFloatingBubbleEnabled = onSetFloatingBubbleEnabled
             )
+            SettingsSubRoute.OTO_PLUS -> OtoPlusScreen(
+                prefs = prefs,
+                scanState = otoPlusScanState,
+                isTurkish = prefs.language == AppLanguage.TR,
+                onAcceptDisclosureAndEnable = onAcceptOtoPlusDisclosure,
+                onSetEnabled = onSetOtoPlusEnabled,
+                onSetAutoScanOnStart = onSetOtoPlusAutoScanOnStart,
+                onSetAutoReconnect = onSetOtoPlusAutoReconnect,
+                onSetScanWifi = onSetOtoPlusScanWifi,
+                onSetScanMobile = onSetOtoPlusScanMobile,
+                onSetScanRoaming = onSetOtoPlusScanRoaming,
+                onSetPrioritizePurchased = onSetOtoPlusPrioritizePurchased,
+                onSetAllowFreeSources = onSetOtoPlusAllowFreeSources,
+                onSetMaxCandidates = onSetOtoPlusMaxCandidates,
+                onSetTimeoutMs = onSetOtoPlusTimeoutMs,
+                onSetMaxRetries = onSetOtoPlusMaxRetries,
+                onSetDailyBudgetMb = onSetOtoPlusDailyBudgetMb,
+                onSetCooldownMinutes = onSetOtoPlusCooldownMinutes,
+                onSetPauseOnLowBattery = onSetOtoPlusPauseOnLowBattery,
+                onStartScan = onStartOtoPlusScan,
+                onPauseScan = onPauseOtoPlusScan,
+                onStopScan = onStopOtoPlusScan,
+                onConnectCandidate = onConnectOtoPlusCandidate
+            )
+            SettingsSubRoute.MARKETPLACE -> marketplaceContent()
             SettingsSubRoute.API_MANAGER -> ApiManagerSubScreen(
                 sources = apiSources,
                 isBusy = isBusy,
@@ -415,7 +473,12 @@ fun SettingsRootScreen(
                 smartFailoverMode = prefs.smartFailoverMode,
                 smartFailoverMaxAttempts = prefs.smartFailoverMaxAttempts,
                 onSetSmartFailoverMode = onSetSmartFailoverMode,
-                onSetSmartFailoverMaxAttempts = onSetSmartFailoverMaxAttempts
+                onSetSmartFailoverMaxAttempts = onSetSmartFailoverMaxAttempts,
+                checkIpAutoFetchEnabled = prefs.checkIpAutoFetchEnabled,
+                onSetCheckIpAutoFetchEnabled = onSetCheckIpAutoFetchEnabled,
+                bootAutoStartEnabled = prefs.bootAutoStartEnabled,
+                onSetBootAutoStartEnabled = onSetBootAutoStartEnabled,
+                onClearWebProxySession = onClearWebProxySession
             )
             SettingsSubRoute.ADMIN -> onOpenAdminPanel()
             SettingsSubRoute.ABOUT -> AboutGoatXrSubScreen(
@@ -450,6 +513,79 @@ fun SettingsRootScreen(
     }
 }
 
+enum class SettingsCategory(
+    val titleTr: String,
+    val titleEn: String,
+    val routes: List<SettingsSubRoute>
+) {
+    ACCOUNT_PERSONALIZATION(
+        titleTr = "Hesap ve Kişiselleştirme",
+        titleEn = "Account & Personalization",
+        routes = listOf(
+            SettingsSubRoute.ACCOUNT,
+            SettingsSubRoute.LANGUAGE,
+            SettingsSubRoute.APPEARANCE,
+            SettingsSubRoute.APP_ICON,
+            SettingsSubRoute.VIP
+        )
+    ),
+    CONNECTION_PROTOCOLS(
+        titleTr = "Bağlantı ve Protokoller",
+        titleEn = "Connection & Protocols",
+        routes = listOf(
+            SettingsSubRoute.ENGINE_HEALTH,
+            SettingsSubRoute.CONNECTION_LAB,
+            SettingsSubRoute.DNS,
+            SettingsSubRoute.APP_FILTER,
+            SettingsSubRoute.EXPERIMENTAL_LAB,
+            SettingsSubRoute.OTO_PLUS
+        )
+    ),
+    PRIVACY_SECURITY(
+        titleTr = "Gizlilik ve Güvenlik",
+        titleEn = "Privacy & Security",
+        routes = listOf(
+            SettingsSubRoute.SECURITY,
+            SettingsSubRoute.OPEN_SOURCE,
+            SettingsSubRoute.BACKUP_SYNC
+        )
+    ),
+    NETWORK_TOOLS(
+        titleTr = "Ağ Araçları ve Modüller",
+        titleEn = "Network Tools & Modules",
+        routes = listOf(
+            SettingsSubRoute.ADVANCED_PING,
+            SettingsSubRoute.API_MANAGER,
+            SettingsSubRoute.WEBSHARE,
+            SettingsSubRoute.GAMING_MESH,
+            SettingsSubRoute.LAN_PORT_SERVER,
+            SettingsSubRoute.GOAT_HOST,
+            SettingsSubRoute.FILE_CENTER,
+            SettingsSubRoute.MARKETPLACE,
+            SettingsSubRoute.HALL_OF_FAME
+        )
+    ),
+    DEVELOPER_SYSTEM(
+        titleTr = "Geliştirici ve Sistem",
+        titleEn = "Developer & System",
+        routes = listOf(
+            SettingsSubRoute.BACKEND_STATUS,
+            SettingsSubRoute.ADMIN,
+            SettingsSubRoute.ABOUT,
+            SettingsSubRoute.ROADMAP_V122,
+            SettingsSubRoute.AI_ASSISTANT
+        )
+    )
+}
+
+object SettingsCategoryRegistry {
+    val allCategorizedRoutes: List<SettingsSubRoute>
+        get() = SettingsCategory.entries.flatMap { it.routes }
+
+    fun routesFor(category: SettingsCategory, isAdmin: Boolean): List<SettingsSubRoute> =
+        category.routes.filter { it != SettingsSubRoute.ADMIN || isAdmin }
+}
+
 @Composable
 private fun SettingsHubList(
     currentUser: FirebaseUser?,
@@ -459,19 +595,39 @@ private fun SettingsHubList(
 ) {
     val strings = LocalGoatStrings.current
     val tokens = LocalGoatTokens.current
-    val entries = remember(isAdmin) {
-        SettingsSubRoute.entries.filter {
-            it != SettingsSubRoute.HUB && (it != SettingsSubRoute.ADMIN || isAdmin)
+    val isTr = strings.languageCode == AppLanguage.TR.code
+    var query by remember { mutableStateOf("") }
+
+    val groupedCategories = remember(isAdmin, query, strings) {
+        val q = query.trim().lowercase()
+        SettingsCategory.entries.mapNotNull { category ->
+            val filtered = SettingsCategoryRegistry.routesFor(category, isAdmin).filter { entry ->
+                if (q.isEmpty()) true
+                else {
+                    entry.localizedTitle(strings).lowercase().contains(q) ||
+                        entry.localizedSubtitle(strings).lowercase().contains(q) ||
+                        entry.name.lowercase().contains(q)
+                }
+            }
+            if (filtered.isEmpty()) null else category to filtered
         }
     }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("settings_categorized_list"),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item {
-            Column(modifier = Modifier.widthIn(max = 640.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 SectionHeader(
                     title = strings.settingsTitle,
                     subtitle = if (currentUser != null) {
@@ -480,86 +636,127 @@ private fun SettingsHubList(
                         "${strings.settingsGuestLabel} • ${strings.settingsSubtitle}"
                     }
                 )
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = {
+                        Text(if (isTr) "Ayarlarda ara…" else "Search settings…")
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_search_input"),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+                )
             }
         }
-        items(entries, key = { it.name }) { entry ->
-            val title = entry.localizedTitle(strings)
-            val subtitle = entry.localizedSubtitle(strings)
-            val extra = when (entry) {
-                SettingsSubRoute.LANGUAGE -> prefs.language.nativeName
-                SettingsSubRoute.APPEARANCE -> "${prefs.themeConfig.themeMode.localized(strings)} • ${prefs.themeConfig.cardColor.localized(strings)}"
-                SettingsSubRoute.APP_ICON -> prefs.launcherIcon.localizedLabel(strings)
-                SettingsSubRoute.ACCOUNT -> if (currentUser != null) strings.settingsGoogleLinked else strings.settingsGuestLabel
-                SettingsSubRoute.EXPERIMENTAL_LAB -> if (prefs.experimentalModeEnabled && prefs.experimentalDisclosureAccepted) "ACTIVE" else "STANDARD"
-                SettingsSubRoute.ROADMAP_V122 -> "PLANNED"
-                SettingsSubRoute.ADVANCED_PING,
-                SettingsSubRoute.GAMING_MESH,
-                SettingsSubRoute.GOAT_HOST -> "V16"
-                SettingsSubRoute.LAN_PORT_SERVER,
-                SettingsSubRoute.ENGINE_HEALTH -> "V18"
-                SettingsSubRoute.AI_ASSISTANT -> "AI"
-                SettingsSubRoute.ADMIN -> strings.marketTabAdmin
-                else -> null
-            }
-            val badgeColor = when (entry) {
-                SettingsSubRoute.ROADMAP_V122 -> AmberWarn
-                SettingsSubRoute.ACCOUNT -> if (currentUser != null) EmeraldSafe else AmberWarn
-                else -> TurquoiseVivid
-            }
-            GoatGlassCard(
+
+        items(groupedCategories, key = { it.first.name }) { (category, entries) ->
+            Column(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .widthIn(max = 640.dp)
-                    .testTag("settings_item_${entry.name.lowercase()}"),
-                onClick = { onSelectRoute(entry) }
+                    .testTag("settings_category_${category.name.lowercase()}"),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val stackBadgeBelow = maxWidth < 400.dp || (extra?.length ?: 0) > 12
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier.size(32.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                entry.icon,
-                                contentDescription = title,
-                                tint = CyanElectric,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = tokens.cardContentColor
-                            )
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tokens.cardSecondaryContentColor
-                            )
-                            if (extra != null && stackBadgeBelow) {
-                                Spacer(Modifier.height(2.dp))
-                                StatusBadge(text = extra, color = badgeColor)
+                Text(
+                    text = if (isTr) category.titleTr else category.titleEn,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = CyanElectric,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+                GoatGlassCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        entries.forEachIndexed { index, entry ->
+                            val title = entry.localizedTitle(strings)
+                            val subtitle = entry.localizedSubtitle(strings)
+                            val extra = when (entry) {
+                                SettingsSubRoute.LANGUAGE -> prefs.language.nativeName
+                                SettingsSubRoute.APPEARANCE -> "${prefs.themeConfig.themeMode.localized(strings)} • ${prefs.themeConfig.themeStyle.displayName}"
+                                SettingsSubRoute.APP_ICON -> prefs.launcherIcon.localizedLabel(strings)
+                                SettingsSubRoute.ACCOUNT -> if (currentUser != null) strings.settingsGoogleLinked else strings.settingsGuestLabel
+                                SettingsSubRoute.EXPERIMENTAL_LAB -> if (prefs.experimentalModeEnabled && prefs.experimentalDisclosureAccepted) "ACTIVE" else "STANDARD"
+                                SettingsSubRoute.OTO_PLUS -> if (prefs.otoPlusEnabled && prefs.otoPlusDisclosureAccepted) "ON" else "OFF"
+                                SettingsSubRoute.ROADMAP_V122 -> "PLANNED"
+                                SettingsSubRoute.AI_ASSISTANT -> "AI"
+                                SettingsSubRoute.ADMIN -> strings.marketTabAdmin
+                                else -> null
+                            }
+                            val badgeColor = when (entry) {
+                                SettingsSubRoute.ROADMAP_V122 -> AmberWarn
+                                SettingsSubRoute.ACCOUNT -> if (currentUser != null) EmeraldSafe else AmberWarn
+                                else -> TurquoiseVivid
+                            }
+
+                            androidx.compose.material3.Surface(
+                                onClick = { onSelectRoute(entry) },
+                                color = androidx.compose.ui.graphics.Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_item_${entry.name.lowercase()}")
+                            ) {
+                                BoxWithConstraints(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp)
+                                ) {
+                                    val stackBadgeBelow = maxWidth < 360.dp || (extra?.length ?: 0) > 14
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(32.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                entry.icon,
+                                                contentDescription = title,
+                                                tint = CyanElectric,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = tokens.cardContentColor
+                                            )
+                                            Text(
+                                                text = subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = tokens.cardSecondaryContentColor
+                                            )
+                                            if (extra != null && stackBadgeBelow) {
+                                                Spacer(Modifier.height(2.dp))
+                                                StatusBadge(text = extra, color = badgeColor)
+                                            }
+                                        }
+                                        if (extra != null && !stackBadgeBelow) {
+                                            Spacer(Modifier.width(8.dp))
+                                            StatusBadge(text = extra, color = badgeColor)
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = tokens.cardSecondaryContentColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (index < entries.lastIndex) {
+                                androidx.compose.material3.HorizontalDivider(
+                                    color = tokens.cardBorder.copy(alpha = 0.35f),
+                                    thickness = 0.75.dp
+                                )
                             }
                         }
-                        if (extra != null && !stackBadgeBelow) {
-                            Spacer(Modifier.width(8.dp))
-                            StatusBadge(text = extra, color = badgeColor)
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = tokens.cardSecondaryContentColor,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
                 }
             }

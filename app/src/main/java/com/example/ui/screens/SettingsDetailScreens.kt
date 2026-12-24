@@ -574,7 +574,12 @@ fun SecurityPrivacySubScreen(
     smartFailoverMode: SmartFailoverMode = SmartFailoverMode.OFF,
     smartFailoverMaxAttempts: Int = SmartFailoverEngine.DEFAULT_MAX_ATTEMPTS,
     onSetSmartFailoverMode: (SmartFailoverMode) -> Unit = {},
-    onSetSmartFailoverMaxAttempts: (Int) -> Unit = {}
+    onSetSmartFailoverMaxAttempts: (Int) -> Unit = {},
+    checkIpAutoFetchEnabled: Boolean = true,
+    onSetCheckIpAutoFetchEnabled: (Boolean) -> Unit = {},
+    bootAutoStartEnabled: Boolean = false,
+    onSetBootAutoStartEnabled: (Boolean) -> Unit = {},
+    onClearWebProxySession: () -> Unit = {}
 ) {
     val strings = LocalGoatStrings.current
     val keystoreReady = remember { KeystoreCryptoManager.isHardwareBackedAvailable() }
@@ -691,6 +696,59 @@ fun SecurityPrivacySubScreen(
                         Text(strings.secClearFreeCache)
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onClearWebProxySession,
+                    modifier = Modifier.testTag("settings_clear_web_proxy_btn")
+                ) {
+                    Text(if (strings.languageCode == "tr") "Web Proxy Oturumunu Temizle" else "Clear Web Proxy Session")
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = if (strings.languageCode == "tr") "Otomatik Check IP (VPN Öncesi)" else "Auto Check IP (Pre-VPN)",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = if (strings.languageCode == "tr") "Yalnızca mevcut internet IP'sini göstermek için kullanılır; geçmişe yazılmaz." else "Only used to display current internet IP; never saved to history.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = checkIpAutoFetchEnabled,
+                        onCheckedChange = onSetCheckIpAutoFetchEnabled,
+                        modifier = Modifier.testTag("settings_check_ip_autofetch_switch")
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = if (strings.languageCode == "tr") "Açılışta Yeniden Bağlantı Hatırlatıcısı" else "Boot Reconnect Reminder",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = if (strings.languageCode == "tr") "Varsayılan kapalıdır. Android VPN iznini atlamaz; açılışta bildirim gösterir." else "OFF by default. Never bypasses VPN consent; posts a notification after boot.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = bootAutoStartEnabled,
+                        onCheckedChange = onSetBootAutoStartEnabled,
+                        modifier = Modifier.testTag("settings_boot_autostart_switch")
+                    )
+                }
                 if (isSignedIn) {
                     Spacer(Modifier.height(8.dp))
                     Button(
@@ -734,7 +792,7 @@ fun AboutGoatXrSubScreen(
                         GoatXrLogo(size = 36.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.aboutTitle, style = MaterialTheme.typography.titleLarge)
+                            Text(com.example.util.AppVersionInfo.PRODUCT_NAME, style = MaterialTheme.typography.titleLarge)
                             Text(
                                 text = strings.setRouteAboutSub,
                                 style = MaterialTheme.typography.labelMedium,
@@ -758,6 +816,30 @@ fun AboutGoatXrSubScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+        item {
+            GoatGlassCard(modifier = Modifier.widthIn(max = 640.dp)) {
+                SectionHeader(
+                    title = if (strings.languageCode == "tr") "Uygulama Bilgileri" else "App Information",
+                    subtitle = com.example.util.AppVersionInfo.technicalVersionLabel()
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (strings.languageCode == "tr") {
+                        "Ürün: ${com.example.util.AppVersionInfo.PRODUCT_NAME}\n" +
+                            "Sürüm: ${com.example.util.AppVersionInfo.versionName}\n" +
+                            "Sürüm Kodu: ${com.example.util.AppVersionInfo.versionCode}\n" +
+                            "Paket ID: ${com.example.util.AppVersionInfo.applicationId}"
+                    } else {
+                        "Product: ${com.example.util.AppVersionInfo.PRODUCT_NAME}\n" +
+                            "Version: ${com.example.util.AppVersionInfo.versionName}\n" +
+                            "Version Code: ${com.example.util.AppVersionInfo.versionCode}\n" +
+                            "Package ID: ${com.example.util.AppVersionInfo.applicationId}"
+                    },
+                    style = MonoMetricStyle,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
         item {

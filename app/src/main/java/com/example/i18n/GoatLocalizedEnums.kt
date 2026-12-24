@@ -250,7 +250,9 @@ fun SettingsSubRoute.localizedTitle(strings: GoatStrings): String = when (this) 
     SettingsSubRoute.DNS -> strings.setRouteDnsTitle
     SettingsSubRoute.CONNECTION_LAB -> strings.setRouteLabTitle
     SettingsSubRoute.APP_FILTER -> strings.setRouteAppFilterTitle
-    SettingsSubRoute.EXPERIMENTAL_LAB -> strings.v81.setRouteExperimentalLabTitle
+    SettingsSubRoute.EXPERIMENTAL_LAB -> "App-only Tunnel"
+    SettingsSubRoute.OTO_PLUS -> "Oto Plus"
+    SettingsSubRoute.MARKETPLACE -> strings.navMarketplace
     SettingsSubRoute.API_MANAGER -> strings.setRouteApiTitle
     SettingsSubRoute.WEBSHARE -> strings.setRouteWebshareTitle
     SettingsSubRoute.FILE_CENTER -> strings.v81.setRouteFileCenterTitle
@@ -280,7 +282,9 @@ fun SettingsSubRoute.localizedSubtitle(strings: GoatStrings): String = when (thi
     SettingsSubRoute.DNS -> strings.setRouteDnsSub
     SettingsSubRoute.CONNECTION_LAB -> strings.setRouteLabSub
     SettingsSubRoute.APP_FILTER -> strings.setRouteAppFilterSub
-    SettingsSubRoute.EXPERIMENTAL_LAB -> strings.v81.setRouteExperimentalLabSub
+    SettingsSubRoute.EXPERIMENTAL_LAB -> if (isTr(strings)) "Yalnızca seçili uygulamaları tünelden yönlendir" else "Route only selected apps via tunnel"
+    SettingsSubRoute.OTO_PLUS -> if (isTr(strings)) "Sınırlı otomatik proxy tarama ve sıralama" else "Bounded automatic proxy scanning & ranking"
+    SettingsSubRoute.MARKETPLACE -> if (isTr(strings)) "Pazar, alıcı/satıcı ve ilan yönetimi (ikincil alan)" else "Listings, buyer/seller & moderation (secondary)"
     SettingsSubRoute.API_MANAGER -> strings.setRouteApiSub
     SettingsSubRoute.WEBSHARE -> strings.setRouteWebshareSub
     SettingsSubRoute.FILE_CENTER -> strings.v81.setRouteFileCenterSub

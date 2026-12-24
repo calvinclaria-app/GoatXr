@@ -179,6 +179,28 @@ class GoatXrViewModel @JvmOverloads constructor(
     private val _smartFailoverState = MutableStateFlow(com.example.data.model.SmartFailoverState())
     val smartFailoverState: StateFlow<com.example.data.model.SmartFailoverState> = _smartFailoverState.asStateFlow()
 
+    // V32 GoatXR Melissa — strictly in-memory baseline IP (never persisted to Room or history)
+    private val _baselineIpState = MutableStateFlow<com.example.data.remote.GoatIpIntelligence.ExitIpVerificationResult?>(null)
+    val baselineIpState: StateFlow<com.example.data.remote.GoatIpIntelligence.ExitIpVerificationResult?> = _baselineIpState.asStateFlow()
+    private val _baselineIpLoading = MutableStateFlow(false)
+    val baselineIpLoading: StateFlow<Boolean> = _baselineIpLoading.asStateFlow()
+
+    // V32 GoatXR Melissa — Oto Plus bounded scanner state
+    private val _otoPlusScanState = MutableStateFlow(com.example.vpn.OtoPlusEngine.OtoPlusScanState())
+    val otoPlusScanState: StateFlow<com.example.vpn.OtoPlusEngine.OtoPlusScanState> = _otoPlusScanState.asStateFlow()
+    private var otoPlusJob: kotlinx.coroutines.Job? = null
+    private var otoPlusEstimatedBytesToday: Long = 0L
+    private var otoPlusLastCompletedAtMs: Long = 0L
+
+    // V32.1 Controlled Auto Plus Failover & NetworkChangeObserver
+    private val _autoPlusAttemptState = MutableStateFlow(com.example.vpn.AutoPlusAttemptState())
+    val autoPlusAttemptState: StateFlow<com.example.vpn.AutoPlusAttemptState> = _autoPlusAttemptState.asStateFlow()
+    private var autoPlusCoordinator: com.example.vpn.AutoPlusCoordinator? = null
+    private var autoPlusFailoverJob: kotlinx.coroutines.Job? = null
+    private var connectTapGuardActive = false
+    private var lastAutoPlusHandledErrorAtMs: Long = 0L
+    private var networkChangeObserver: com.example.vpn.NetworkChangeObserver? = null
+
     val allProxies: StateFlow<List<ProxyProfileEntity>> = db.proxyProfileDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -415,6 +437,113 @@ class GoatXrViewModel @JvmOverloads constructor(
         refreshGeoPolicy()
         startLiveMonitorLoop()
         startLiveConnectionReportMonitor()
+        startNetworkChangeAndFailoverObservers()
+    }
+
+    private fun startNetworkChangeAndFailoverObservers() {
+        networkChangeObserver = com.example.vpn.NetworkChangeObserver(
+            context = app,
+            scope = viewModelScope,
+            debounceMs = 900L,
+            onPathChanged = {
+                if (preferences.value.checkIpAutoFetchEnabled &&
+                    telemetry.value.state != ConnectionState.CONNECTED
+                ) {
+                    refreshBaselineIp()
+                }
+            },
+            onPathLost = {
+                if (telemetry.value.state != ConnectionState.CONNECTED) {
+                    _baselineIpState.value = null
+                }
+            }
+        ).also { it.start() }
+
+        viewModelScope.launch {
+            telemetry.collect { snap ->
+                when (snap.state) {
+                    ConnectionState.CONNECTED -> {
+                        connectTapGuardActive = false
+                        autoPlusFailoverJob?.cancel()
+                        autoPlusFailoverJob = null
+                        _autoPlusAttemptState.value = com.example.vpn.AutoPlusAttemptState(active = false)
+                    }
+                    ConnectionState.DISCONNECTED -> {
+                        connectTapGuardActive = false
+                        if (preferences.value.checkIpAutoFetchEnabled &&
+                            _baselineIpState.value == null &&
+                            !_baselineIpLoading.value
+                        ) {
+                            refreshBaselineIp()
+                        }
+                    }
+                    else -> if (snap.state.isFailure) {
+                        connectTapGuardActive = false
+                        maybeScheduleAutoPlusFailover(snap)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun maybeScheduleAutoPlusFailover(failedTelemetry: ConnectionTelemetry) {
+        val prefs = preferences.value
+        val coordinator = autoPlusCoordinator ?: return
+        if (!prefs.otoPlusEnabled || !prefs.otoPlusDisclosureAccepted) return
+        if (failedTelemetry.state == ConnectionState.REGION_RESTRICTED) return
+        val diagTs = GoatXrVpnService.diagnosticState.value.lastErrorAtMs ?: 0L
+        if (diagTs > 0L && diagTs == lastAutoPlusHandledErrorAtMs) return
+        if (failedTelemetry.activeProfileId != null) {
+            coordinator.markFailed(failedTelemetry.activeProfileId)
+        }
+        val canFailover = coordinator.shouldFailoverAfterError(
+            category = failedTelemetry.errorCategory,
+            isCurrentlyConnected = false
+        )
+        if (!canFailover) {
+            _autoPlusAttemptState.value = com.example.vpn.AutoPlusAttemptState(active = false)
+            return
+        }
+        val next = coordinator.selectNextCandidate(
+            allProfiles = allProxies.value,
+            blockedExitCountries = currentBlockedExitCountries().toSet()
+        )
+        if (next == null) {
+            _autoPlusAttemptState.value = com.example.vpn.AutoPlusAttemptState(active = false)
+            return
+        }
+        lastAutoPlusHandledErrorAtMs = diagTs
+        val attempt = coordinator.currentAttempt()
+        val maxAttempts = prefs.otoPlusMaxRetries.coerceIn(2, com.example.vpn.AutoPlusFailoverPlan.DEFAULT_MAX_ATTEMPTS)
+        val label = coordinator.formatCandidateLabel(next)
+        val backoffMs = coordinator.computeBackoffMs(attempt)
+        _autoPlusAttemptState.value = com.example.vpn.AutoPlusAttemptState(
+            active = true,
+            attemptNumber = attempt,
+            maxAttempts = maxAttempts,
+            currentProfileId = next.id,
+            currentCandidateLabel = label,
+            triedProfileIds = coordinator.triedIds(),
+            lastReasonTr = failedTelemetry.errorCategory?.localizedTitle(prefs.language).orEmpty()
+        )
+        autoPlusFailoverJob?.cancel()
+        autoPlusFailoverJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(backoffMs)
+            if (coordinator.isCancelled()) return@launch
+            if (telemetry.value.state == ConnectionState.CONNECTED) return@launch
+            prefsRepo.setActiveProfile(next.id, "PROXY")
+            GoatXrVpnService.startConnection(app, next.id, "PROXY")
+        }
+    }
+
+    fun cancelAutoPlusFailover() {
+        autoPlusCoordinator?.cancelCycle()
+        autoPlusCoordinator = null
+        autoPlusFailoverJob?.cancel()
+        autoPlusFailoverJob = null
+        connectTapGuardActive = false
+        _autoPlusAttemptState.value = com.example.vpn.AutoPlusAttemptState(active = false)
+        GoatXrVpnService.stopConnection(app)
     }
 
     private fun startLiveConnectionReportMonitor() {
@@ -784,6 +913,19 @@ class GoatXrViewModel @JvmOverloads constructor(
     }
 
     fun connectProfileDirectly(context: Context, profileId: String, kind: String) {
+        if (connectTapGuardActive || telemetry.value.state.isInProgress) return
+        connectTapGuardActive = true
+        val prefs = preferences.value
+        val maxAttempts = prefs.otoPlusMaxRetries.coerceIn(2, com.example.vpn.AutoPlusFailoverPlan.DEFAULT_MAX_ATTEMPTS)
+        autoPlusCoordinator = com.example.vpn.AutoPlusCoordinator(
+            plan = com.example.vpn.AutoPlusFailoverPlan(
+                maxAttempts = maxAttempts,
+                allowFreePublicFallback = prefs.otoPlusAllowFreeSources,
+                allowPrivateOrPurchasedOptIn = prefs.otoPlusPrioritizePurchased
+            )
+        ).also { it.beginNewCycle(profileId) }
+        _autoPlusAttemptState.value = com.example.vpn.AutoPlusAttemptState(active = false)
+
         viewModelScope.launch {
             prefsRepo.setActiveProfile(profileId, kind)
             val isTr = preferences.value.language == AppLanguage.TR
@@ -867,18 +1009,27 @@ class GoatXrViewModel @JvmOverloads constructor(
                     )
                 }
                 is GeoPolicyDecision.VerificationError -> {
+                    connectTapGuardActive = false
                     _statusBanner.value = if (isTr) {
                         GoatXrPolicyConstants.UNCERTAIN_REGION_WARNING_TR
                     } else {
                         localizedStrings().geoErrorMessage
                     }
                 }
-                else -> GoatXrVpnService.startConnection(context, profileId, kind)
+                else -> {
+                    connectTapGuardActive = false
+                    GoatXrVpnService.startConnection(context, profileId, kind)
+                }
             }
         }
     }
 
     fun disconnect(context: Context) {
+        autoPlusCoordinator?.cancelCycle()
+        autoPlusFailoverJob?.cancel()
+        autoPlusFailoverJob = null
+        connectTapGuardActive = false
+        _autoPlusAttemptState.value = com.example.vpn.AutoPlusAttemptState(active = false)
         GoatXrVpnService.stopConnection(context)
     }
 
@@ -2510,5 +2661,333 @@ class GoatXrViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             prefsRepo.setIntroCompleted(completed)
         }
+    }
+
+    // --- V32 GoatXR Melissa: Pre-VPN Baseline Check IP (in-memory only) ---
+    fun refreshBaselineIp() {
+        if (_baselineIpLoading.value) return
+        if (telemetry.value.state == ConnectionState.CONNECTED) {
+            // Do not overwrite pre-VPN baseline with tunnel exit IP while connected
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _baselineIpLoading.value = true
+            try {
+                val res = IpCheckService.verifyMultiProviderExitIp(
+                    proxy = null,
+                    connectTimeoutMs = 5000,
+                    readTimeoutMs = 6000,
+                    expectedTunnelActive = false,
+                    tunnelDataPlaneReady = false
+                )
+                _baselineIpState.value = res
+            } finally {
+                _baselineIpLoading.value = false
+            }
+        }
+    }
+
+    // --- V32 GoatXR Melissa: Preference Setters ---
+    fun setCheckIpAutoFetchEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setCheckIpAutoFetchEnabled(enabled) }
+    }
+
+    fun acceptOtoPlusDisclosureAndEnable() {
+        viewModelScope.launch {
+            prefsRepo.setOtoPlusDisclosureAccepted(true)
+            prefsRepo.setOtoPlusEnabled(true)
+        }
+    }
+
+    fun setOtoPlusEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled && !preferences.value.otoPlusDisclosureAccepted) return@launch
+            prefsRepo.setOtoPlusEnabled(enabled)
+            if (!enabled) stopOtoPlusScan()
+        }
+    }
+
+    fun setOtoPlusAutoScanOnStart(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOtoPlusAutoScanOnStart(enabled) }
+    }
+
+    fun setOtoPlusAutoReconnect(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOtoPlusAutoReconnect(enabled) }
+    }
+
+    fun setOtoPlusScanWifi(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOtoPlusScanWifi(enabled) }
+    }
+
+    fun setOtoPlusScanMobile(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOtoPlusScanMobile(enabled) }
+    }
+
+    fun setOtoPlusScanRoaming(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOtoPlusScanRoaming(enabled) }
+    }
+
+    fun setOtoPlusPrioritizePurchased(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOtoPlusPrioritizePurchased(enabled) }
+    }
+
+    fun setOtoPlusAllowFreeSources(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOtoPlusAllowFreeSources(enabled) }
+    }
+
+    fun setOtoPlusMaxCandidates(count: Int) {
+        viewModelScope.launch { prefsRepo.setOtoPlusMaxCandidates(count) }
+    }
+
+    fun setOtoPlusCandidateTimeoutMs(timeoutMs: Int) {
+        viewModelScope.launch { prefsRepo.setOtoPlusCandidateTimeoutMs(timeoutMs) }
+    }
+
+    fun setOtoPlusMaxRetries(retries: Int) {
+        viewModelScope.launch { prefsRepo.setOtoPlusMaxRetries(retries) }
+    }
+
+    fun setOtoPlusDailyDataBudgetMb(mb: Int) {
+        viewModelScope.launch { prefsRepo.setOtoPlusDailyDataBudgetMb(mb) }
+    }
+
+    fun setOtoPlusCooldownMinutes(minutes: Int) {
+        viewModelScope.launch { prefsRepo.setOtoPlusCooldownMinutes(minutes) }
+    }
+
+    fun setOtoPlusPauseOnLowBattery(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOtoPlusPauseOnLowBattery(enabled) }
+    }
+
+    fun setWebProxyReducedData(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setWebProxyReducedData(enabled) }
+    }
+
+    fun setBootAutoStartEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setBootAutoStartEnabled(enabled) }
+    }
+
+    fun setFloatingBubbleEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setFloatingBubbleEnabled(enabled) }
+    }
+
+    // --- V32 GoatXR Melissa: Bounded Oto Plus Scanner ---
+    fun startOtoPlusScan() {
+        val prefs = preferences.value
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val activeCaps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val isWifi = activeCaps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        val isMobile = activeCaps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val isRoaming = activeCaps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING) == false
+        val bm = app.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+        val batteryPct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100
+        val pm = app.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val isPowerSave = pm?.isPowerSaveMode == true
+
+        val guard = com.example.vpn.OtoPlusEngine.checkScanGuards(
+            prefs = prefs,
+            isWifiConnected = isWifi,
+            isMobileConnected = isMobile,
+            isRoaming = isRoaming,
+            batteryPercent = batteryPct,
+            isPowerSaveMode = isPowerSave,
+            estimatedBytesUsedToday = otoPlusEstimatedBytesToday,
+            lastScanCompletedAtMs = otoPlusLastCompletedAtMs
+        )
+        if (!guard.allowed) {
+            val msg = if (prefs.language == AppLanguage.TR) guard.reasonTr else guard.reasonEn
+            _otoPlusScanState.value = _otoPlusScanState.value.copy(
+                runState = com.example.vpn.OtoPlusEngine.OtoPlusRunState.BLOCKED,
+                blockedReason = msg
+            )
+            _statusBanner.value = msg
+            return
+        }
+
+        val candidates = com.example.vpn.OtoPlusEngine.selectCandidates(
+            profiles = allProxies.value,
+            prefs = prefs,
+            blockedExitCountries = currentBlockedExitCountries().toSet()
+        )
+        if (candidates.isEmpty()) {
+            val msg = if (prefs.language == AppLanguage.TR) {
+                "Tarama için uygun aday sunucu bulunamadı (PPTP dışlanır, ücretsiz kaynaklar ayara bağlıdır)."
+            } else {
+                "No eligible proxy candidates found (PPTP excluded; free sources depend on toggle)."
+            }
+            _otoPlusScanState.value = _otoPlusScanState.value.copy(
+                runState = com.example.vpn.OtoPlusEngine.OtoPlusRunState.BLOCKED,
+                totalCandidates = 0,
+                testedCount = 0,
+                blockedReason = msg
+            )
+            return
+        }
+
+        otoPlusJob?.cancel()
+        otoPlusJob = viewModelScope.launch(Dispatchers.IO) {
+            val startedAt = System.currentTimeMillis()
+            val results = mutableListOf<com.example.vpn.OtoPlusEngine.OtoPlusCandidateResult>()
+            _otoPlusScanState.value = com.example.vpn.OtoPlusEngine.OtoPlusScanState(
+                runState = com.example.vpn.OtoPlusEngine.OtoPlusRunState.SCANNING,
+                totalCandidates = candidates.size,
+                testedCount = 0,
+                estimatedBytesUsed = otoPlusEstimatedBytesToday,
+                rankedResults = emptyList()
+            )
+            val budgetBytes = prefs.otoPlusDailyDataBudgetMb.toLong() * 1024L * 1024L
+
+            try {
+                for ((idx, proxy) in candidates.withIndex()) {
+                    if (!isActive) break
+                    if (otoPlusEstimatedBytesToday >= budgetBytes) {
+                        _otoPlusScanState.value = _otoPlusScanState.value.copy(
+                            runState = com.example.vpn.OtoPlusEngine.OtoPlusRunState.PAUSED,
+                            blockedReason = "Günlük veri bütçesi dolduğu için durduruldu."
+                        )
+                        return@launch
+                    }
+                    val masked = com.example.vpn.OtoPlusEngine.maskHost(proxy.host) + ":${proxy.port}"
+                    _otoPlusScanState.value = _otoPlusScanState.value.copy(
+                        currentCandidateLabel = "${proxy.protocol} $masked (${idx + 1}/${candidates.size})",
+                        elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                    )
+
+                    var probe = ProxyTester.testProxy(
+                        profile = proxy,
+                        connectTimeoutMs = prefs.otoPlusCandidateTimeoutMs,
+                        readTimeoutMs = prefs.otoPlusCandidateTimeoutMs
+                    )
+                    var attempt = 0
+                    while (probe.latencyMs == null && attempt < prefs.otoPlusMaxRetries && isActive) {
+                        attempt++
+                        probe = ProxyTester.testProxy(
+                            profile = proxy,
+                            connectTimeoutMs = prefs.otoPlusCandidateTimeoutMs,
+                            readTimeoutMs = prefs.otoPlusCandidateTimeoutMs
+                        )
+                    }
+                    // Conservative probe overhead estimate (~12 KB per attempt)
+                    otoPlusEstimatedBytesToday += (12L * 1024L) * (attempt + 1)
+
+                    val reachable = probe.status == VerificationStatus.HANDSHAKE_OK ||
+                        probe.status == VerificationStatus.AUTH_OK ||
+                        probe.status == VerificationStatus.TUNNEL_VERIFIED
+                    val tier = com.example.vpn.OtoPlusEngine.classifySourceTier(proxy)
+                    val score = com.example.vpn.OtoPlusEngine.computeScore(
+                        protocol = proxy.protocol,
+                        sourceTier = tier,
+                        reachable = reachable,
+                        latencyMs = probe.latencyMs?.toLong(),
+                        exitIpVerified = probe.status == VerificationStatus.TUNNEL_VERIFIED,
+                        udpSupported = proxy.supportsUdp && proxy.protocol.equals("SOCKS5", ignoreCase = true),
+                        tlsProtected = proxy.protocol.equals("HTTPS", ignoreCase = true) && proxy.tlsVerifyEnabled,
+                        failureCount = proxy.failureCount
+                    )
+                    results.add(
+                        com.example.vpn.OtoPlusEngine.OtoPlusCandidateResult(
+                            profileId = proxy.id,
+                            displayName = proxy.name,
+                            maskedEndpoint = masked,
+                            protocol = proxy.protocol.uppercase(),
+                            sourceTier = tier,
+                            countryIso2 = com.example.data.remote.GoatIpIntelligence.sanitizeIso2(proxy.countryCode),
+                            reachable = reachable,
+                            exitIpVerified = probe.status == VerificationStatus.TUNNEL_VERIFIED,
+                            udpSupported = proxy.supportsUdp && proxy.protocol.equals("SOCKS5", ignoreCase = true),
+                            tlsProtected = proxy.protocol.equals("HTTPS", ignoreCase = true) && proxy.tlsVerifyEnabled,
+                            latencyMs = probe.latencyMs?.toLong(),
+                            score = score,
+                            statusMessage = probe.detail,
+                            testedAtMs = System.currentTimeMillis()
+                        )
+                    )
+                    val sorted = results.sortedByDescending { it.score.total }
+                    _otoPlusScanState.value = _otoPlusScanState.value.copy(
+                        testedCount = idx + 1,
+                        elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L),
+                        estimatedBytesUsed = otoPlusEstimatedBytesToday,
+                        rankedResults = sorted,
+                        bestCandidateId = sorted.firstOrNull { it.reachable }?.profileId
+                    )
+                }
+                otoPlusLastCompletedAtMs = System.currentTimeMillis()
+                _otoPlusScanState.value = _otoPlusScanState.value.copy(
+                    runState = com.example.vpn.OtoPlusEngine.OtoPlusRunState.COMPLETED,
+                    currentCandidateLabel = "",
+                    lastScanAtMs = otoPlusLastCompletedAtMs
+                )
+            } catch (_: CancellationException) {
+                // Handled by pause/stop state update
+            }
+        }
+    }
+
+    fun pauseOtoPlusScan() {
+        otoPlusJob?.cancel()
+        otoPlusJob = null
+        _otoPlusScanState.value = _otoPlusScanState.value.copy(
+            runState = com.example.vpn.OtoPlusEngine.OtoPlusRunState.PAUSED,
+            currentCandidateLabel = ""
+        )
+    }
+
+    fun stopOtoPlusScan() {
+        otoPlusJob?.cancel()
+        otoPlusJob = null
+        _otoPlusScanState.value = _otoPlusScanState.value.copy(
+            runState = com.example.vpn.OtoPlusEngine.OtoPlusRunState.STOPPED,
+            currentCandidateLabel = ""
+        )
+    }
+
+    // --- V32 GoatXR Melissa: App-only Tunnel Manual Package Validation (no QUERY_ALL_PACKAGES) ---
+    fun addManualAppOnlyPackage(packageName: String) {
+        val clean = packageName.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val pm = app.packageManager
+            val label = runCatching {
+                val info = pm.getApplicationInfo(clean, 0)
+                pm.getApplicationLabel(info).toString()
+            }.getOrNull()
+            if (label == null) {
+                _statusBanner.value = "Paket cihazda bulunamadı veya görünür değil: $clean"
+                return@launch
+            }
+            db.selectedApplicationDao().upsert(
+                SelectedApplicationEntity(
+                    packageName = clean,
+                    appLabel = label,
+                    category = "OTHER",
+                    routingMode = preferences.value.experimentalAppRoutingMode.name,
+                    compatibilityStatus = "MANUAL_ADDED",
+                    selected = true
+                )
+            )
+            if (preferences.value.experimentalModeEnabled && preferences.value.experimentalDisclosureAccepted) {
+                GoatXrVpnService.rebuildRoutingIfConnected(app)
+            }
+            _statusBanner.value = "App-only Tunnel listesine eklendi: $label ($clean)"
+        }
+    }
+
+    // --- V32 GoatXR Melissa: Web Proxy Ephemeral Data Wipe (never touches VPN/profile/Marketplace data) ---
+    fun clearWebProxySessionData(context: Context) {
+        viewModelScope.launch(Dispatchers.Main) {
+            runCatching { android.webkit.CookieManager.getInstance().removeAllCookies(null) }
+            runCatching { android.webkit.CookieManager.getInstance().flush() }
+            runCatching { android.webkit.WebStorage.getInstance().deleteAllData() }
+            runCatching { android.webkit.WebView(context).clearCache(true) }
+            _statusBanner.value = "Web Proxy çerez/önbellek verileri temizlendi (VPN ve profil verileriniz korundu)."
+        }
+    }
+
+    override fun onCleared() {
+        networkChangeObserver?.stop()
+        networkChangeObserver = null
+        autoPlusFailoverJob?.cancel()
+        autoPlusFailoverJob = null
+        super.onCleared()
     }
 }

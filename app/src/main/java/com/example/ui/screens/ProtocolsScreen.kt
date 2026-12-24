@@ -418,6 +418,43 @@ private fun TransportComparisonTab() {
                 )
             }
         }
+        item {
+            val isTr = strings.languageCode == "tr"
+            GoatGlassCard(
+                modifier = Modifier
+                    .widthIn(max = 640.dp)
+                    .testTag("protocols_nat_traversal_card"),
+                highlightBorder = AmberWarn.copy(alpha = 0.45f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isTr) "NAT Traversal / UDP Ulaşılabilirlik" else "NAT Traversal / UDP Reachability",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    StatusBadge(text = "TURN: NOT CONFIGURED", color = AmberWarn)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (isTr) {
+                        "• STUN: Dış UDP eşlemesini ve NAT davranışını keşfetmek için kullanılır (harici uç nokta gerekir).\n" +
+                            "• UDP Hole-Punching: Kısıtlı/simetrik NAT arkasında her zaman başarılı olmaz.\n" +
+                            "• TURN / Relay: Gerçek kimlik doğrulamalı aktarım sunucusu yapılandırılmadı (NOT CONFIGURED).\n" +
+                            "• Not: GoatXR Melissa sahte \"Proxy NAT\" protokolü üretmez; yalnızca gerçek ağ yeteneklerini raporlar."
+                    } else {
+                        "• STUN: Discovers external UDP mapping and NAT behavior (requires external endpoint).\n" +
+                            "• UDP Hole-Punching: Not guaranteed behind strict or symmetric NATs.\n" +
+                            "• TURN / Relay: No authenticated relay server is configured (NOT CONFIGURED).\n" +
+                            "• Note: GoatXR Melissa does not invent a fake \"Proxy NAT\" protocol and only reports real capabilities."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 

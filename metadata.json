@@ -1,5 +1,5 @@
 {
-  "name": "GoatXr",
+  "name": "GoatXR Vanilla",
   "description": "Community-oriented native Android VPN & Proxy management platform with manual profiles, MTProto, ChillyProxy, Webshare, DNS, and Android VpnService.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
